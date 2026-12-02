@@ -418,7 +418,7 @@ jobs:
       artifact-metadata: write
     steps:
       - name: fence
-        uses: openai/fence@7703f3be10ee3d0a84e1839233e19fa00bb254a8 # pin@v0.13.2
+        uses: openai/fence@3adf166ea8ce0825b368ec4344b084f4875458e2 # pin@v0.14.0
         with:
           allow_github_artifacts: true
           allowlist: |
@@ -454,7 +454,7 @@ jobs:
       contents: read
     steps:
       - name: fence
-        uses: openai/fence@7703f3be10ee3d0a84e1839233e19fa00bb254a8 # pin@v0.13.2
+        uses: openai/fence@3adf166ea8ce0825b368ec4344b084f4875458e2 # pin@v0.14.0
         with:
           allow_github_artifacts: true
           allowlist: |
@@ -519,7 +519,7 @@ jobs:
       contents: write
     steps:
       - name: fence
-        uses: openai/fence@7703f3be10ee3d0a84e1839233e19fa00bb254a8 # pin@v0.13.2
+        uses: openai/fence@3adf166ea8ce0825b368ec4344b084f4875458e2 # pin@v0.14.0
         with:
           allow_github_artifacts: true
           allowlist: |
