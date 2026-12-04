@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 enum FileSaveService {
     static func save(image: NSImage, to directory: URL, filename: String) throws -> URL {
@@ -7,9 +8,25 @@ enum FileSaveService {
     }
 
     static func save(pngData: Data, to directory: URL, filename: String) throws -> URL {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let fileURL = uniqueURL(for: filename, in: directory)
-        return try save(pngData: pngData, toFile: fileURL)
+        try save(pngData: pngData, to: SaveDirectory(url: directory), filename: filename).url
+    }
+
+    static func save(pngData: Data, to directory: SaveDirectory, filename: String) throws -> SavedScreenshot {
+        let parent = try directory.openForWriting()
+        return try withPrivateStagingDirectory(in: parent) { staging in
+            let file = try makeStagingFile(in: staging)
+            defer { unlinkat(staging, "image", 0) }
+            try file.write(contentsOf: pngData)
+            let name = try uniqueName(for: filename) { candidate in
+                if renameatx_np(staging, "image", parent.fileDescriptor, candidate, UInt32(RENAME_EXCL)) == 0 {
+                    return true
+                }
+                guard errno == EEXIST else { throw POSIXError.current }
+                return false
+            }
+            let url = directory.url.appendingPathComponent(name)
+            return try SavedScreenshot(url: url, directory: parent, file: file)
+        }
     }
 
     static func save(pngData: Data, toFile fileURL: URL) throws -> URL {
@@ -21,38 +38,27 @@ enum FileSaveService {
         return fileURL
     }
 
-    static func uniqueURL(
-        for filename: String,
-        in directory: URL,
-        fileManager: FileManager = .default,
-    ) -> URL {
-        let originalURL = directory.appendingPathComponent(filename)
-        guard fileManager.fileExists(atPath: originalURL.path) else {
-            return originalURL
+    private static func uniqueName(for filename: String, publish: (String) throws -> Bool) throws -> String {
+        guard !filename.utf8.contains(0x2F), !filename.utf8.contains(0) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        if try publish(filename) {
+            return filename
         }
 
         let nsFilename = filename as NSString
-        let basename = nsFilename.deletingPathExtension
-        let pathExtension = nsFilename.pathExtension
-
-        for index in 2 ... 99 {
-            let candidateName = filenameWithSuffix(
-                basename: basename,
-                pathExtension: pathExtension,
-                suffix: "-\(index)",
+        for index in 2 ... 100 {
+            let suffix = index == 100 ? "-\(UUID().uuidString.prefix(8))" : "-\(index)"
+            let name = filenameWithSuffix(
+                basename: nsFilename.deletingPathExtension,
+                pathExtension: nsFilename.pathExtension,
+                suffix: suffix,
             )
-            let candidateURL = directory.appendingPathComponent(candidateName)
-            if !fileManager.fileExists(atPath: candidateURL.path) {
-                return candidateURL
+            if try publish(name) {
+                return name
             }
         }
-
-        let fallbackName = filenameWithSuffix(
-            basename: basename,
-            pathExtension: pathExtension,
-            suffix: "-\(UUID().uuidString.prefix(8))",
-        )
-        return directory.appendingPathComponent(fallbackName)
+        throw CocoaError(.fileWriteFileExists)
     }
 
     private static func filenameWithSuffix(

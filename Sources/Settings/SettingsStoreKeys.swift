@@ -14,6 +14,7 @@ enum SettingsStoreKeys {
     static let autoCopyToClipboard = "settings.autoCopyToClipboard"
     static let saveLocationOption = "settings.saveLocationOption"
     static let customSavePath = "settings.customSavePath"
+    static let customFolderID = "settings.customFolderID"
     static let filenamePrefix = "settings.filenamePrefix"
     static let shutterSoundEnabled = "settings.shutterSoundEnabled"
     static let shutterSound = "settings.shutterSound"

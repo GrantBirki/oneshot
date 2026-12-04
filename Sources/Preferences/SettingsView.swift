@@ -177,7 +177,7 @@ struct OutputSettingsPane: View {
                                     .textFieldStyle(.roundedBorder)
                                     .accessibilityLabel("Custom folder")
                                     .focused($customPathFocused)
-                                    .onSubmit(commitCustomPath)
+                                    .onSubmit { selectFolder(customPathInput) }
                                 Button("Choose…") {
                                     chooseFolder()
                                 }
@@ -205,9 +205,14 @@ struct OutputSettingsPane: View {
                 }
             }
         }
+        .onChange(of: settings.saveLocationOption, initial: true) { _, option in
+            if option == .custom, !settings.customSavePath.isEmpty, settings.saveDirectory?.verifiedURL == nil {
+                customDirectoryError = "Choose your custom folder again to confirm where screenshots should be saved."
+            }
+        }
         .onChange(of: customPathFocused) { _, focused in
-            if !focused {
-                commitCustomPath()
+            if !focused, customPathInput != settings.customSavePath {
+                selectFolder(customPathInput)
             }
         }
         .onChange(of: settings.customSavePath) { _, newValue in
@@ -254,40 +259,18 @@ struct OutputSettingsPane: View {
         panel.allowsMultipleSelection = false
         panel.prompt = "Choose Folder"
 
-        if panel.runModal() == .OK, let url = panel.url, validateDirectory(url) {
-            customDirectoryError = nil
-            customPathInput = url.path
-            settings.customSavePath = url.path
+        if panel.runModal() == .OK, let url = panel.url {
+            selectFolder(url.path)
         }
     }
 
-    private func commitCustomPath() {
-        let expandedPath = (customPathInput as NSString).expandingTildeInPath
-        guard !expandedPath.isEmpty else {
+    private func selectFolder(_ path: String) {
+        guard settings.selectCustomFolder(path) else {
             customDirectoryError = "Choose a writable folder."
             return
         }
-
-        let url = URL(fileURLWithPath: expandedPath, isDirectory: true)
-        guard validateDirectory(url) else { return }
         customDirectoryError = nil
-        customPathInput = url.path
-        settings.customSavePath = url.path
-    }
-
-    @discardableResult
-    private func validateDirectory(_ url: URL) -> Bool {
-        do {
-            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isWritableKey])
-            guard values.isDirectory == true, values.isWritable == true else {
-                customDirectoryError = "Choose a writable folder."
-                return false
-            }
-            return true
-        } catch {
-            customDirectoryError = "OneShot couldn’t use that folder."
-            return false
-        }
+        customPathInput = settings.customSavePath
     }
 }
 

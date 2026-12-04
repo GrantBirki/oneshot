@@ -14,7 +14,7 @@ final class OutputCoordinatorSnapshotTests: XCTestCase {
 
         let settings = SettingsStore(defaults: defaults)
         settings.saveLocationOption = .custom
-        settings.customSavePath = tempDirectory.path
+        XCTAssertTrue(settings.selectCustomFolder(tempDirectory.path))
         settings.filenamePrefix = "initial"
         settings.autoCopyToClipboard = false
         let coordinator = OutputCoordinator(
@@ -24,7 +24,9 @@ final class OutputCoordinatorSnapshotTests: XCTestCase {
         )
 
         let id = await coordinator.begin(pngData: makeSnapshotTestPNGData(), scheduleSave: false)
-        settings.customSavePath = tempDirectory.appendingPathComponent("changed").path
+        let changed = tempDirectory.appendingPathComponent("changed")
+        try FileManager.default.createDirectory(at: changed, withIntermediateDirectories: false)
+        XCTAssertTrue(settings.selectCustomFolder(changed.path))
         settings.filenamePrefix = "changed"
 
         let output = try await coordinator.saveAndFinish(id: id)

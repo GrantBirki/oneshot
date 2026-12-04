@@ -149,8 +149,10 @@ final class OutputCoordinatorTests: XCTestCase {
     func testFailedSaveRemainsRecoverableThroughSaveAs() async throws {
         let settings = makeSettings()
         let invalidDirectory = tempDirectory.appendingPathComponent("not-a-directory")
+        try FileManager.default.createDirectory(at: invalidDirectory, withIntermediateDirectories: false)
+        XCTAssertTrue(settings.selectCustomFolder(invalidDirectory.path))
+        try FileManager.default.removeItem(at: invalidDirectory)
         try Data("data".utf8).write(to: invalidDirectory)
-        settings.customSavePath = invalidDirectory.path
         let coordinator = OutputCoordinator(
             settings: settings,
             clipboardCopy: { _ in },
@@ -202,12 +204,14 @@ final class OutputCoordinatorTests: XCTestCase {
 
     @MainActor
     func testInvalidCustomPathDoesNotFallBackToDownloads() async throws {
-        let settings = makeSettings()
-        settings.customSavePath = "relative/path"
+        defaults.set("relative/path", forKey: SettingsStoreKeys.customSavePath)
+        let settings = SettingsStore(defaults: defaults)
+        settings.saveLocationOption = .custom
+        settings.autoCopyToClipboard = false
         let saveCounter = LockedCounter()
         let store = OutputStore(saveFile: { _, _, _ in
             saveCounter.increment()
-            return URL(fileURLWithPath: "/unused.png")
+            throw CocoaError(.fileWriteUnknown)
         })
         let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _ in }, store: store)
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
@@ -307,7 +311,7 @@ final class OutputCoordinatorTests: XCTestCase {
     private func makeSettings() -> SettingsStore {
         let settings = SettingsStore(defaults: defaults)
         settings.saveLocationOption = .custom
-        settings.customSavePath = tempDirectory.path
+        XCTAssertTrue(settings.selectCustomFolder(tempDirectory.path))
         settings.saveDelaySeconds = 60
         settings.autoCopyToClipboard = false
         return settings
@@ -317,11 +321,7 @@ final class OutputCoordinatorTests: XCTestCase {
     private func makeCoordinatorForDeleteTest(
         deleteFile: @escaping OutputStore.DeleteFile,
     ) -> OutputCoordinator {
-        let savedURL = tempDirectory.appendingPathComponent("saved.png")
-        let store = OutputStore(
-            saveFile: { _, _, _ in savedURL },
-            deleteFile: deleteFile,
-        )
+        let store = OutputStore(deleteFile: deleteFile)
         return OutputCoordinator(
             settings: makeSettings(),
             clipboardCopy: { _ in },
@@ -371,7 +371,7 @@ private final class ManualSleeper: @unchecked Sendable {
     }
 }
 
-private func makeTestPNGData() -> Data {
+func makeTestPNGData() -> Data {
     let rep = NSBitmapImageRep(
         bitmapDataPlanes: nil,
         pixelsWide: 2,
