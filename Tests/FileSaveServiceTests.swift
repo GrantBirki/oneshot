@@ -45,11 +45,21 @@ final class FileSaveServiceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), pngData)
     }
 
+    func testSaveDoesNotReplaceDanglingSymlink() throws {
+        let link = tempDirectory.appendingPathComponent("screenshot.png")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "missing.png")
+
+        let saved = try FileSaveService.save(pngData: Data(), to: tempDirectory, filename: "screenshot.png")
+
+        XCTAssertEqual(saved.lastPathComponent, "screenshot-2.png")
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "missing.png")
+    }
+
     func testUniqueURLSkipsExistingNumberedSuffixes() throws {
         try Data().write(to: tempDirectory.appendingPathComponent("screenshot.png"))
         try Data().write(to: tempDirectory.appendingPathComponent("screenshot-2.png"))
 
-        let url = FileSaveService.uniqueURL(for: "screenshot.png", in: tempDirectory)
+        let url = try FileSaveService.save(pngData: Data(), to: tempDirectory, filename: "screenshot.png")
 
         XCTAssertEqual(url.lastPathComponent, "screenshot-3.png")
     }
@@ -57,7 +67,7 @@ final class FileSaveServiceTests: XCTestCase {
     func testUniqueURLHandlesFilenamesWithoutExtension() throws {
         try Data().write(to: tempDirectory.appendingPathComponent("screenshot"))
 
-        let url = FileSaveService.uniqueURL(for: "screenshot", in: tempDirectory)
+        let url = try FileSaveService.save(pngData: Data(), to: tempDirectory, filename: "screenshot")
 
         XCTAssertEqual(url.lastPathComponent, "screenshot-2")
     }
@@ -66,7 +76,7 @@ final class FileSaveServiceTests: XCTestCase {
         let filename = "\(String(repeating: "😀", count: 62)).png"
         try Data().write(to: tempDirectory.appendingPathComponent(filename))
 
-        let url = FileSaveService.uniqueURL(for: filename, in: tempDirectory)
+        let url = try FileSaveService.save(pngData: Data(), to: tempDirectory, filename: filename)
 
         XCTAssertLessThanOrEqual(url.lastPathComponent.utf8.count, FilenameFormatter.maximumComponentBytes)
         XCTAssertTrue(url.lastPathComponent.hasSuffix("-2.png"))

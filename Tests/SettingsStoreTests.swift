@@ -65,7 +65,7 @@ final class SettingsStoreTests: XCTestCase {
         settings.selectionVisualCue = .none
         settings.autoCopyToClipboard = false
         settings.saveLocationOption = .desktop
-        settings.customSavePath = "/tmp"
+        XCTAssertTrue(settings.selectCustomFolder("/tmp"))
         settings.filenamePrefix = "grab"
         settings.shutterSoundEnabled = false
         settings.shutterSound = .sonyA7II

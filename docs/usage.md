@@ -23,7 +23,7 @@ OneShot needs Screen Recording permission to capture screenshots:
 Use the menu bar icon (camera) or hotkeys to capture:
 
 - Selection: click and drag to choose an area; press Esc to cancel
-- Window: point to a window and click or press Return to capture it; press Esc to cancel
+- Window: point to a window and click or press Return to capture it. Press Esc to cancel. If a floating panel covers the pointer or the highlighted window changes before you confirm, OneShot cancels the capture. Try again over an uncovered part of the window.
 - Full screen: capture all screens
 - Scrolling: select an area contained by one display, start near the top of the content, then scroll downward. Use the floating Stop control, the menu item, or the configured scrolling hotkey to finish.
 

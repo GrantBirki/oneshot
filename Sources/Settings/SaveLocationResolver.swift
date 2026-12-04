@@ -18,10 +18,9 @@ enum SaveLocationResolver {
     }
 
     static func customDirectory(path: String) -> URL? {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !path.isEmpty, !path.utf8.contains(0) else { return nil }
 
-        let expanded = (trimmed as NSString).expandingTildeInPath
+        let expanded = (path as NSString).expandingTildeInPath
         guard (expanded as NSString).isAbsolutePath else { return nil }
 
         return URL(fileURLWithPath: expanded, isDirectory: true)

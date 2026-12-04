@@ -66,8 +66,32 @@ final class SettingsStore: ObservableObject {
         didSet { defaults.set(saveLocationOption.rawValue, forKey: Keys.saveLocationOption) }
     }
 
-    @Published var customSavePath: String {
-        didSet { defaults.set(customSavePath, forKey: Keys.customSavePath) }
+    @Published private(set) var customSavePath: String
+    private var customFolderID: String?
+
+    var saveDirectory: SaveDirectory? {
+        if saveLocationOption == .custom {
+            guard let customFolderID, let url = SaveLocationResolver.customDirectory(path: customSavePath) else {
+                return nil
+            }
+            return SaveDirectory(url: url, identifier: customFolderID)
+        }
+        return SaveDirectory(url: SaveLocationResolver.resolve(option: saveLocationOption, customPath: ""))
+    }
+
+    @discardableResult
+    func selectCustomFolder(_ path: String) -> Bool {
+        guard let url = SaveLocationResolver.customDirectory(path: path),
+              let identifier = try? SaveDirectory.identifier(for: url),
+              FileManager.default.isWritableFile(atPath: url.path)
+        else {
+            return false
+        }
+        customFolderID = identifier
+        customSavePath = (path as NSString).expandingTildeInPath
+        defaults.set(customFolderID, forKey: Keys.customFolderID)
+        defaults.set(customSavePath, forKey: Keys.customSavePath)
+        return true
     }
 
     @Published var filenamePrefix: String {
@@ -205,6 +229,7 @@ final class SettingsStore: ObservableObject {
         autoCopyToClipboard = defaults.object(forKey: Keys.autoCopyToClipboard) as? Bool ?? true
         saveLocationOption = loadEnum(key: Keys.saveLocationOption, defaultValue: .downloads)
         customSavePath = defaults.string(forKey: Keys.customSavePath) ?? ""
+        customFolderID = defaults.string(forKey: Keys.customFolderID)
         filenamePrefix = defaults.string(forKey: Keys.filenamePrefix) ?? "screenshot"
         shutterSoundEnabled = defaults.object(forKey: Keys.shutterSoundEnabled) as? Bool ?? true
         shutterSound = loadEnum(key: Keys.shutterSound, defaultValue: .shutter)

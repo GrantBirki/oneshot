@@ -38,39 +38,31 @@ enum OutputError: LocalizedError, Sendable {
 }
 
 actor OutputStore {
-    typealias SaveFile = @Sendable (Data, URL, String) throws -> URL
-    typealias SaveExactFile = @Sendable (Data, URL) throws -> URL
-    typealias DeleteFile = @Sendable (URL) throws -> Void
+    typealias SaveFile = @Sendable (Data, SaveDirectory, String) throws -> SavedScreenshot
+    typealias DeleteFile = @Sendable (SavedScreenshot) throws -> Void
 
     private struct PendingOutput: Sendable {
         let pngData: Data
         let snapshot: OutputSettingsSnapshot
-        var savedURL: URL?
+        var savedFile: SavedScreenshot?
     }
 
     private var outputs: [UUID: PendingOutput] = [:]
     private let saveFile: SaveFile
-    private let saveExactFile: SaveExactFile
     private let deleteFile: DeleteFile
 
     init(
         saveFile: @escaping SaveFile = { data, directory, filename in
             try FileSaveService.save(pngData: data, to: directory, filename: filename)
         },
-        saveExactFile: @escaping SaveExactFile = { data, url in
-            try FileSaveService.save(pngData: data, toFile: url)
-        },
-        deleteFile: @escaping DeleteFile = { url in
-            try FileManager.default.removeItem(at: url)
-        },
+        deleteFile: @escaping DeleteFile = { try $0.discard() },
     ) {
         self.saveFile = saveFile
-        self.saveExactFile = saveExactFile
         self.deleteFile = deleteFile
     }
 
     func insert(id: UUID, pngData: Data, snapshot: OutputSettingsSnapshot) {
-        outputs[id] = PendingOutput(pngData: pngData, snapshot: snapshot, savedURL: nil)
+        outputs[id] = PendingOutput(pngData: pngData, snapshot: snapshot, savedFile: nil)
     }
 
     func pngData(id: UUID) throws(OutputError) -> Data {
@@ -80,12 +72,21 @@ actor OutputStore {
         return output.pngData
     }
 
-    func save(
-        id: UUID,
-        destination: OutputDestination,
-        date: Date,
-    ) throws(OutputError) -> SavedOutput {
-        try saveOutput(id: id, destination: destination, date: date)
+    func save(id: UUID, date: Date) throws(OutputError) -> SavedOutput {
+        guard var output = outputs[id] else { throw .missingOutput }
+        do {
+            if let saved = output.savedFile, try saved.isCurrent() {
+                return SavedOutput(id: id, url: saved.url, wasAlreadySaved: true)
+            }
+            guard let directory = output.snapshot.directory else { throw CocoaError(.fileNoSuchFile) }
+            let filename = FilenameFormatter.makeFilename(prefix: output.snapshot.filenamePrefix, date: date)
+            let saved = try saveFile(output.pngData, directory, filename)
+            output.savedFile = saved
+            outputs[id] = output
+            return SavedOutput(id: id, url: saved.url, wasAlreadySaved: false)
+        } catch {
+            throw .saveFailed(String(describing: error))
+        }
     }
 
     func saveAndFinish(
@@ -93,66 +94,21 @@ actor OutputStore {
         destination: OutputDestination,
         date: Date,
     ) throws(OutputError) -> SavedOutput {
-        let result = try saveOutput(id: id, destination: destination, date: date)
+        let result: SavedOutput
+        switch destination {
+        case .configured:
+            result = try save(id: id, date: date)
+        case let .file(url):
+            guard let output = outputs[id] else { throw .missingOutput }
+            do {
+                let saved = try FileSaveService.save(pngData: output.pngData, toFile: url)
+                result = SavedOutput(id: id, url: saved, wasAlreadySaved: false)
+            } catch {
+                throw .saveFailed(String(describing: error))
+            }
+        }
         outputs.removeValue(forKey: id)
         return result
-    }
-
-    private func saveOutput(
-        id: UUID,
-        destination: OutputDestination,
-        date: Date,
-    ) throws(OutputError) -> SavedOutput {
-        guard var output = outputs[id] else {
-            throw .missingOutput
-        }
-
-        if let savedURL = output.savedURL {
-            if isReachableRegularFile(savedURL) {
-                if destination == .configured || destination == .file(savedURL) {
-                    return SavedOutput(id: id, url: savedURL, wasAlreadySaved: true)
-                }
-            } else {
-                output.savedURL = nil
-                outputs[id] = output
-            }
-        }
-
-        do {
-            let savedURL: URL
-            switch destination {
-            case .configured:
-                guard output.snapshot.isConfiguredDestinationValid else {
-                    throw CocoaError(.fileNoSuchFile)
-                }
-                if output.snapshot.requiresExistingDirectory {
-                    var isDirectory: ObjCBool = false
-                    let path = output.snapshot.directory.path
-                    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
-                          isDirectory.boolValue,
-                          FileManager.default.isWritableFile(atPath: path)
-                    else {
-                        throw CocoaError(.fileNoSuchFile)
-                    }
-                }
-                let filename = FilenameFormatter.makeFilename(prefix: output.snapshot.filenamePrefix, date: date)
-                savedURL = try saveFile(output.pngData, output.snapshot.directory, filename)
-            case let .file(url):
-                savedURL = try saveExactFile(output.pngData, url)
-            }
-            output.savedURL = savedURL
-            outputs[id] = output
-            return SavedOutput(id: id, url: savedURL, wasAlreadySaved: false)
-        } catch {
-            throw .saveFailed(String(describing: error))
-        }
-    }
-
-    private func isReachableRegularFile(_ url: URL) -> Bool {
-        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey]) else {
-            return false
-        }
-        return values.isRegularFile == true && values.isReadable == true
     }
 
     func finish(id: UUID) {
@@ -161,9 +117,9 @@ actor OutputStore {
 
     func discard(id: UUID) throws(OutputError) {
         guard let output = outputs[id] else { return }
-        if let savedURL = output.savedURL {
+        if let saved = output.savedFile {
             do {
-                try deleteFile(savedURL)
+                try deleteFile(saved)
             } catch where Self.isMissingFileError(error) {
                 // The requested terminal state has already been reached.
             } catch {
@@ -178,7 +134,7 @@ actor OutputStore {
     }
 
     func isSaved(id: UUID) -> Bool {
-        outputs[id]?.savedURL != nil
+        (try? outputs[id]?.savedFile?.isCurrent()) == true
     }
 
     private static func isMissingFileError(_ error: Error) -> Bool {
@@ -253,16 +209,13 @@ final class OutputCoordinator {
         return id
     }
 
-    func finalize(
-        id: UUID,
-        destination: OutputDestination = .configured,
-    ) async throws(OutputError) -> SavedOutput {
+    func finalize(id: UUID) async throws(OutputError) -> SavedOutput {
         cancelScheduledSave(id: id)
         let signpostID = AppSignpost.begin("File save")
         defer { AppSignpost.end("File save", id: signpostID) }
 
         do {
-            let result = try await store.save(id: id, destination: destination, date: dateProvider())
+            let result = try await store.save(id: id, date: dateProvider())
             if !result.wasAlreadySaved {
                 onSave?(id, result.url)
             }
@@ -342,7 +295,7 @@ final class OutputCoordinator {
                     try await sleeper(duration)
                 }
                 try Task.checkCancellation()
-                let result = try await store.save(id: id, destination: .configured, date: dateProvider())
+                let result = try await store.save(id: id, date: dateProvider())
                 if !result.wasAlreadySaved {
                     onSave?(id, result.url)
                 }
@@ -373,31 +326,14 @@ final class OutputCoordinator {
 struct OutputSettingsSnapshot: Sendable {
     let autoCopyToClipboard: Bool
     let saveDelaySeconds: Double
-    let directory: URL
+    let directory: SaveDirectory?
     let filenamePrefix: String
-    let requiresExistingDirectory: Bool
-    let isConfiguredDestinationValid: Bool
 
     @MainActor
     init(settings: SettingsStore) {
         autoCopyToClipboard = settings.autoCopyToClipboard
         saveDelaySeconds = settings.saveDelaySeconds
-        if settings.saveLocationOption == .custom {
-            if let customDirectory = SaveLocationResolver.customDirectory(path: settings.customSavePath) {
-                directory = customDirectory
-                isConfiguredDestinationValid = true
-            } else {
-                directory = SaveLocationResolver.resolve(option: .downloads, customPath: "")
-                isConfiguredDestinationValid = false
-            }
-        } else {
-            directory = SaveLocationResolver.resolve(
-                option: settings.saveLocationOption,
-                customPath: settings.customSavePath,
-            )
-            isConfiguredDestinationValid = true
-        }
+        directory = settings.saveDirectory
         filenamePrefix = settings.filenamePrefix
-        requiresExistingDirectory = settings.saveLocationOption == .custom
     }
 }

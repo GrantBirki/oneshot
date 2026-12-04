@@ -551,10 +551,7 @@ private extension CaptureManager {
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = FilenameFormatter.makeFilename(prefix: settings.filenamePrefix)
-        panel.directoryURL = SaveLocationResolver.resolve(
-            option: settings.saveLocationOption,
-            customPath: settings.customSavePath,
-        )
+        panel.directoryURL = settings.saveDirectory?.verifiedURL
         return panel.runModal() == .OK ? panel.url : nil
     }
 

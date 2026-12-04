@@ -23,7 +23,8 @@ The settings window is organized into General, Capture, Output, Preview, Hotkeys
 - `Filename prefix` (default: `screenshot`): Prefix used when naming saved screenshots. Invalid filename characters are stripped, empty results fall back to `screenshot`, and long Unicode prefixes are shortened at a valid character boundary so the complete filename stays within the filesystem limit. Settings shows an example of the effective filename.
 - `Copy to clipboard automatically` (default: on): Copy captures to the clipboard immediately. The copy remains if you later discard the preview or delete its saved file. Clipboard-only output always copies, so this toggle is disabled in that mode.
 - `Save location` (default: `Downloads`): Choose where screenshots are saved (`Downloads`, `Desktop`, `Documents`, or `Custom`).
-- `Custom folder`: Writable folder used when `Save location` is set to `Custom`. `~` expands to your home folder. OneShot validates a newly selected folder before saving the preference; if a stored folder later becomes unavailable, the capture remains recoverable and OneShot offers Retry or Save As instead of silently changing destinations.
+- `Custom folder` chooses a writable folder when `Save location` is set to `Custom`. OneShot expands `~` to your home folder and preserves spaces at the end of folder names. If you set a custom folder in an older version, confirm it once with `Choose…` or press Return in the folder field.
+- If the folder moves or another folder takes its place, OneShot keeps the screenshot in the preview. Restore the original folder and click Retry, or use Save As for this screenshot. Choose a new folder in Settings for future screenshots.
 - `Default output` (previews disabled) (default: `Save to disk`): Choose whether screenshots save to disk or only copy to the clipboard.
 
 Notes:
@@ -48,7 +49,7 @@ Notes:
 - `On preview timeout` (default: `Save to disk`): Choose whether the capture saves to disk or is discarded when the preview timer ends. Only applies when `Auto-dismiss preview` is on, and the control is disabled otherwise.
 - `On new screenshot` (default: `Save previous capture`): Choose whether a visible preview is saved immediately or discarded when a new capture happens.
 
-Click the checkmark to save immediately or the trash icon to discard the pending file. Discarding does not clear a clipboard copy.
+Click the checkmark to save immediately or the trash icon to discard the pending file. If you move a saved screenshot and put another file or folder in its place, OneShot leaves the replacement alone. Discarding does not clear a clipboard copy.
 Clicking the preview thumbnail saves (if needed) and opens the saved file in your default image app (typically Preview).
 When Auto-dismiss is off, the preview stays visible until you act; if you do nothing, the file still saves after the delay.
 

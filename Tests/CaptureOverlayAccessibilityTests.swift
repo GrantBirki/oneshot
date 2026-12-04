@@ -39,7 +39,10 @@ final class CaptureOverlayAccessibilityTests: XCTestCase {
     func testWindowInfoUsesOwnerAndTitleForAccessibility() {
         let info = WindowInfo(
             id: 42,
+            ownerPID: 7,
+            isSelectable: true,
             bounds: CGRect(x: 10, y: 20, width: 100, height: 80),
+            passThroughFrame: nil,
             ownerName: "Example App",
             title: "Example Document",
         )
@@ -47,45 +50,171 @@ final class CaptureOverlayAccessibilityTests: XCTestCase {
         XCTAssertEqual(info.accessibilityName, "Example App: Example Document")
     }
 
-    func testWindowHitTestingPreservesFrontToBackOrder() {
-        let front = WindowInfo(id: 1, bounds: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let back = WindowInfo(id: 2, bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+    private let display = CGRect(x: 0, y: 0, width: 200, height: 120)
 
-        XCTAssertEqual(
-            WindowInfoProvider.window(at: CGPoint(x: 50, y: 50), in: [front, back]),
-            front,
-        )
+    private func record(_ id: CGWindowID, layer: Int = 0, alpha: CGFloat = 1, pid: pid_t = -1) -> [String: Any] {
+        [
+            kCGWindowNumber as String: id,
+            kCGWindowOwnerPID as String: pid,
+            kCGWindowLayer as String: layer,
+            kCGWindowAlpha as String: alpha,
+            kCGWindowBounds as String: display.dictionaryRepresentation,
+        ]
     }
 
-    func testWindowOverlayUsesSnapshotUntilExplicitRefresh() {
-        let initial = WindowInfo(
-            id: 1,
-            bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
-            ownerName: "Initial App",
-        )
-        let refreshed = WindowInfo(
-            id: 2,
-            bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
-            ownerName: "Refreshed App",
-        )
-        var refreshCount = 0
-        let view = WindowCaptureOverlayView(
-            frame: CGRect(x: 0, y: 0, width: 100, height: 100),
-            windowInfos: [initial],
-            refreshWindowInfos: {
+    func testWindowHitTestingStopsAtTheFirstVisibleWindow() {
+        let back = record(2)
+        let point = CGPoint(x: display.midX, y: display.midY)
+        func hit(_ front: [String: Any]) -> CGWindowID? {
+            let windows = WindowInfoProvider.windows(
+                from: [front, back],
+                screens: [(display, display)],
+                excludingPickerIDs: [3],
+            )
+            return WindowInfoProvider.window(at: point, in: windows)?.id
+        }
+
+        XCTAssertEqual(hit(record(1)), 1)
+        XCTAssertNil(hit(record(1, layer: 3)))
+        XCTAssertNil(hit(record(1, layer: 8, alpha: 0.5)))
+        XCTAssertEqual(hit(record(1, layer: 3, alpha: 0)), 2)
+        XCTAssertNil(hit(record(1, pid: getpid())))
+        XCTAssertNil(hit(record(1, layer: 1000, pid: getpid())))
+        XCTAssertEqual(hit(record(3, layer: 1000, pid: getpid())), 2)
+        XCTAssertNil(hit(record(3, layer: 1000)))
+    }
+
+    func testSystemTrackingWindowsPassThroughOnlyInsideTheUsableDisplayArea() {
+        let dock = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+        let menu = "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent"
+        let center = CGPoint(x: display.midX, y: display.midY)
+        func hit(_ front: [String: Any], path: String, at point: CGPoint) -> CGWindowID? {
+            let windows = WindowInfoProvider.windows(
+                from: [front, record(2)],
+                screens: [(display, display.insetBy(dx: 0, dy: 10))],
+                excludingPickerIDs: [],
+                executablePath: { _ in path },
+            )
+            return WindowInfoProvider.window(at: point, in: windows)?.id
+        }
+
+        XCTAssertEqual(hit(record(1, layer: 20), path: dock, at: center), 2)
+        XCTAssertEqual(hit(record(1, layer: 26), path: menu, at: center), 2)
+        XCTAssertNil(hit(record(1, layer: 20), path: dock, at: CGPoint(x: 100, y: 5)))
+        XCTAssertNil(hit(record(1, layer: 26), path: menu, at: CGPoint(x: 100, y: 115)))
+        XCTAssertNil(hit(record(1, layer: 20), path: "/Applications/Dock.app/Contents/MacOS/Dock", at: center))
+        XCTAssertNil(hit(record(1, layer: 26), path: dock, at: center))
+        var panel = record(1, layer: 20)
+        panel[kCGWindowBounds as String] = display.insetBy(dx: 20, dy: 20).dictionaryRepresentation
+        XCTAssertNil(hit(panel, path: dock, at: center))
+    }
+
+    func testWindowClickRequiresTheSameTargetOnHoverPressAndRelease() {
+        let bounds = CGRect(x: 100, y: 100, width: 200, height: 120)
+        let front = windowInfo(id: 1, ownerPID: 7, bounds: bounds)
+        let back = windowInfo(id: 2, ownerPID: 8, bounds: bounds)
+        let panel = windowInfo(id: 3, ownerPID: 9, bounds: bounds, isSelectable: false)
+        let window = OverlayWindow(contentRect: bounds)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type,
+                location: NSPoint(x: 100, y: 60),
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: 1,
+            )!
+        }
+
+        func click(_ hover: [WindowInfo], press: [WindowInfo], release: [WindowInfo]) -> WindowInfo? {
+            var snapshots = [press, release].makeIterator()
+            let view = WindowCaptureOverlayView(frame: CGRect(origin: .zero, size: bounds.size), windowInfos: hover) {
+                snapshots.next() ?? []
+            }
+            window.contentView = view
+            var selected: WindowInfo?
+            var canceled = false
+            view.onSelection = { selected = $0 }
+            view.onCancel = { canceled = true }
+            view.mouseMoved(with: event(.mouseMoved))
+            view.mouseDown(with: event(.leftMouseDown))
+            view.mouseUp(with: event(.leftMouseUp))
+            XCTAssertEqual(canceled, selected == nil)
+            return selected
+        }
+
+        let visible = [front, back]
+        let covered = [panel, front, back]
+        XCTAssertEqual(click(visible, press: visible, release: visible), front)
+        XCTAssertNil(click(covered, press: covered, release: covered))
+        XCTAssertNil(click(visible, press: [back, front], release: visible))
+        XCTAssertNil(click(visible, press: visible, release: covered))
+        XCTAssertNil(click(visible, press: visible, release: [back]))
+    }
+
+    func testWindowKeyboardConfirmationRechecksTheHighlight() {
+        let front = windowInfo(id: 1, ownerPID: 7, bounds: .infinite)
+        let panel = windowInfo(id: 2, ownerPID: 8, bounds: .infinite, isSelectable: false)
+        let replacement = windowInfo(id: 1, ownerPID: 9, bounds: .infinite)
+        let renamed = windowInfo(id: 1, ownerPID: 7, bounds: .infinite, title: "New title")
+        func confirm(_ hover: [WindowInfo], current: [WindowInfo], key: UInt16) -> WindowInfo? {
+            var refreshCount = 0
+            let view = WindowCaptureOverlayView(frame: .zero, windowInfos: hover) {
                 refreshCount += 1
-                return [refreshed]
-            },
+                return current
+            }
+            var selected: WindowInfo?
+            var canceled = false
+            view.onSelection = { selected = $0 }
+            view.onCancel = { canceled = true }
+            view.updateHighlight(at: .zero)
+            view.updateHighlight(at: CGPoint(x: 60, y: 60))
+            XCTAssertEqual(refreshCount, 0)
+            let expectedLabel = hover.first == front ? "Example App" : "No window selected"
+            XCTAssertEqual(view.accessibilityValue() as? String, expectedLabel)
+            let event = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: 0,
+                windowNumber: 0,
+                context: nil,
+                characters: "\r",
+                charactersIgnoringModifiers: "\r",
+                isARepeat: false,
+                keyCode: key,
+            )!
+            view.keyDown(with: event)
+            XCTAssertEqual(canceled, selected == nil)
+            return selected
+        }
+
+        XCTAssertEqual(confirm([front], current: [front], key: KeyboardKeyCode.returnKey), front)
+        XCTAssertEqual(confirm([front], current: [renamed], key: KeyboardKeyCode.returnKey), front)
+        XCTAssertNil(confirm([panel, front], current: [panel, front], key: KeyboardKeyCode.returnKey))
+        XCTAssertNil(confirm([front], current: [panel, front], key: KeyboardKeyCode.returnKey))
+        XCTAssertNil(confirm([front], current: [replacement], key: KeyboardKeyCode.keypadEnter))
+    }
+
+    private func windowInfo(
+        id: CGWindowID,
+        ownerPID: pid_t,
+        bounds: CGRect,
+        isSelectable: Bool = true,
+        title: String? = nil,
+    ) -> WindowInfo {
+        WindowInfo(
+            id: id,
+            ownerPID: ownerPID,
+            isSelectable: isSelectable,
+            bounds: bounds,
+            passThroughFrame: nil,
+            ownerName: "Example App",
+            title: title,
         )
-
-        view.updateHighlight(at: CGPoint(x: 50, y: 50))
-        view.updateHighlight(at: CGPoint(x: 60, y: 60))
-        XCTAssertEqual(refreshCount, 0)
-        XCTAssertEqual(view.accessibilityValue() as? String, "Initial App")
-
-        view.updateHighlight(at: CGPoint(x: 50, y: 50), refreshing: true)
-        XCTAssertEqual(refreshCount, 1)
-        XCTAssertEqual(view.accessibilityValue() as? String, "Refreshed App")
     }
 
     func testScrollingOverlayExposesAccessibleRegionAndStopControl() throws {

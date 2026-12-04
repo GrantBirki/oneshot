@@ -20,7 +20,7 @@ final class WindowCaptureOverlayController {
             return
         }
 
-        let selectableWindows = windowProvider()
+        let windowInfos = windowProvider()
         var didFinish = false
         let finish: (WindowInfo?) -> Void = { [weak self] result in
             guard let self, !didFinish else { return }
@@ -33,7 +33,7 @@ final class WindowCaptureOverlayController {
             let window = OverlayWindow(contentRect: screen.frame)
             let view = WindowCaptureOverlayView(
                 frame: window.contentView?.bounds ?? .zero,
-                windowInfos: selectableWindows,
+                windowInfos: windowInfos,
                 refreshWindowInfos: windowProvider,
             )
             view.onSelection = { windowInfo in
@@ -73,7 +73,8 @@ final class WindowCaptureOverlayView: NSView {
     var onCancel: (() -> Void)?
 
     private var highlightedWindow: WindowInfo?
-    private var windowInfos: [WindowInfo]
+    private var pressedWindow: WindowInfo?
+    private let windowInfos: [WindowInfo]
     private let refreshWindowInfos: @MainActor () -> [WindowInfo]
     private var hoverTrackingArea: NSTrackingArea?
     private let dimmingLayer = CAShapeLayer()
@@ -147,35 +148,27 @@ final class WindowCaptureOverlayView: NSView {
         guard let window else { return }
         window.makeKey()
         window.makeFirstResponder(self)
-        let point = convert(event.locationInWindow, from: nil)
-        let screenPoint = window.convertPoint(toScreen: point)
-        updateHighlight(at: screenPoint)
+        updateHighlight(at: window.convertPoint(toScreen: event.locationInWindow))
     }
 
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
         window.makeKey()
         window.makeFirstResponder(self)
-        let point = convert(event.locationInWindow, from: nil)
-        let screenPoint = window.convertPoint(toScreen: point)
-        updateHighlight(at: screenPoint, refreshing: true)
+        pressedWindow = validatedHighlight(at: window.convertPoint(toScreen: event.locationInWindow))
     }
 
-    override func mouseUp(with _: NSEvent) {
-        if let windowInfo = highlightedWindow {
-            onSelection?(windowInfo)
-        } else {
-            onCancel?()
-        }
+    override func mouseUp(with event: NSEvent) {
+        guard let window else { return }
+        defer { pressedWindow = nil }
+        confirm(pressedWindow, at: window.convertPoint(toScreen: event.locationInWindow))
     }
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == KeyboardKeyCode.escape {
             onCancel?()
         } else if event.keyCode == KeyboardKeyCode.returnKey || event.keyCode == KeyboardKeyCode.keypadEnter {
-            if let highlightedWindow {
-                onSelection?(highlightedWindow)
-            }
+            confirm(highlightedWindow, at: NSEvent.mouseLocation)
         }
     }
 
@@ -183,15 +176,27 @@ final class WindowCaptureOverlayView: NSView {
         onCancel?()
     }
 
-    func updateHighlight(at screenPoint: CGPoint, refreshing: Bool = false) {
-        if refreshing {
-            windowInfos = refreshWindowInfos()
+    private func confirm(_ target: WindowInfo?, at point: CGPoint) {
+        guard let target, validatedHighlight(at: point) == target else {
+            onCancel?()
+            return
         }
-        let nextWindow: WindowInfo? = if let window, !window.frame.contains(screenPoint) {
-            nil
-        } else {
-            WindowInfoProvider.window(at: screenPoint, in: windowInfos)
-        }
+        onSelection?(target)
+    }
+
+    private func validatedHighlight(at point: CGPoint) -> WindowInfo? {
+        guard let highlightedWindow, window?.frame.contains(point) != false,
+              let current = WindowInfoProvider.window(at: point, in: refreshWindowInfos()),
+              current.id == highlightedWindow.id,
+              current.ownerPID == highlightedWindow.ownerPID,
+              current.bounds == highlightedWindow.bounds
+        else { return nil }
+        return highlightedWindow
+    }
+
+    func updateHighlight(at screenPoint: CGPoint) {
+        let nextWindow = window?.frame.contains(screenPoint) == false
+            ? nil : WindowInfoProvider.window(at: screenPoint, in: windowInfos)
         guard nextWindow != highlightedWindow else { return }
         highlightedWindow = nextWindow
         updateLayers()
@@ -271,16 +276,12 @@ final class WindowCaptureOverlayView: NSView {
 
 struct WindowInfo: Equatable {
     let id: CGWindowID
+    let ownerPID: pid_t
+    let isSelectable: Bool
     let bounds: CGRect
+    let passThroughFrame: CGRect?
     let ownerName: String?
     let title: String?
-
-    init(id: CGWindowID, bounds: CGRect, ownerName: String? = nil, title: String? = nil) {
-        self.id = id
-        self.bounds = bounds
-        self.ownerName = ownerName
-        self.title = title
-    }
 
     var accessibilityName: String {
         switch (ownerName?.nonEmpty, title?.nonEmpty) {
@@ -298,12 +299,12 @@ struct WindowInfo: Equatable {
 
 @MainActor
 enum WindowInfoProvider {
-    static func window(at point: CGPoint) -> WindowInfo? {
-        window(at: point, in: windows())
-    }
-
     static func window(at point: CGPoint, in windows: [WindowInfo]) -> WindowInfo? {
-        windows.first { $0.bounds.contains(point) }
+        // A floating panel can cover a normal window even when we can't capture the panel.
+        let front = windows.first {
+            $0.bounds.contains(point) && $0.passThroughFrame?.contains(point) != true
+        }
+        return front?.isSelectable == true ? front : nil
     }
 
     static func windows() -> [WindowInfo] {
@@ -314,15 +315,27 @@ enum WindowInfoProvider {
             return []
         }
 
-        let currentPID = getpid()
+        let pickerIDs = Set((NSApp?.windows ?? []).compactMap { window in
+            window.contentView is WindowCaptureOverlayView ? CGWindowID(exactly: window.windowNumber) : nil
+        })
+        let screens = NSScreen.screens.map { (frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        return windows(from: list, screens: screens, excludingPickerIDs: pickerIDs)
+    }
 
+    static func windows(
+        from list: [[String: Any]],
+        screens: [(frame: CGRect, visibleFrame: CGRect)],
+        excludingPickerIDs pickerIDs: Set<CGWindowID>,
+        executablePath: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.executableURL?.path },
+    ) -> [WindowInfo] {
+        guard let primary = screens.first else { return [] }
+        let currentPID = getpid()
         return list.compactMap { info in
             guard let boundsDict = info[kCGWindowBounds as String] as? [String: CGFloat],
                   let cgBounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                  let bounds = appKitBounds(for: cgBounds),
                   let windowID = info[kCGWindowNumber as String] as? CGWindowID,
                   let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
-                  ownerPID != currentPID
+                  ownerPID != currentPID || !pickerIDs.contains(windowID)
             else {
                 return nil
             }
@@ -331,54 +344,34 @@ enum WindowInfoProvider {
                 return nil
             }
 
-            if let layer = info[kCGWindowLayer as String] as? Int, layer != 0 {
-                return nil
+            // Quartz and AppKit measure Y from opposite edges of the primary display.
+            let bounds = ScreenCaptureCoordinateConverter.adjustedRect(for: cgBounds, screenFrame: primary.frame)
+            let layer = info[kCGWindowLayer as String] as? Int
+            // These system windows track the entire display, including the transparent area above apps.
+            let trackingExecutable: String? = switch layer {
+            case 20: "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
+            case 26: "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent"
+            default: nil
+            }
+            let passThroughFrame: CGRect? = if let trackingExecutable,
+                                               let screen = screens.first(where: { $0.frame == bounds }),
+                                               executablePath(ownerPID) == trackingExecutable
+            {
+                screen.visibleFrame
+            } else {
+                nil
             }
 
             return WindowInfo(
                 id: windowID,
+                ownerPID: ownerPID,
+                isSelectable: ownerPID != currentPID && layer == 0,
                 bounds: bounds,
+                passThroughFrame: passThroughFrame,
                 ownerName: info[kCGWindowOwnerName as String] as? String,
                 title: info[kCGWindowName as String] as? String,
             )
         }
-    }
-
-    private static func appKitBounds(for cgBounds: CGRect) -> CGRect? {
-        guard let screen = screen(for: cgBounds),
-              let displayID = displayID(for: screen)
-        else {
-            return nil
-        }
-        let cgScreenFrame = CGDisplayBounds(displayID)
-        let localX = cgBounds.origin.x - cgScreenFrame.origin.x
-        let localY = cgBounds.origin.y - cgScreenFrame.origin.y
-        let flippedY = cgScreenFrame.height - localY - cgBounds.height
-        return CGRect(
-            x: screen.frame.origin.x + localX,
-            y: screen.frame.origin.y + flippedY,
-            width: cgBounds.width,
-            height: cgBounds.height,
-        )
-    }
-
-    private static func screen(for cgBounds: CGRect) -> NSScreen? {
-        let center = CGPoint(x: cgBounds.midX, y: cgBounds.midY)
-        for screen in NSScreen.screens {
-            guard let displayID = displayID(for: screen) else { continue }
-            if CGDisplayBounds(displayID).contains(center) {
-                return screen
-            }
-        }
-        return NSScreen.main ?? NSScreen.screens.first
-    }
-
-    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
-        let key = NSDeviceDescriptionKey("NSScreenNumber")
-        if let number = screen.deviceDescription[key] as? NSNumber {
-            return CGDirectDisplayID(number.uint32Value)
-        }
-        return nil
     }
 }
 
