@@ -7,7 +7,7 @@ WORKFLOW_DIR="$ROOT_DIR/.github/workflows"
 RELEASE_WORKFLOW="$WORKFLOW_DIR/release.yml"
 PROJECT_CONFIG="$ROOT_DIR/project.yml"
 VERIFY_PACKAGE_SCRIPT="$ROOT_DIR/script/verify-package"
-FENCE_SHA="3adf166ea8ce0825b368ec4344b084f4875458e2"
+FENCE_SHA="6782d29c6b53c857e5a19ac0cc890169c4513bdf"
 USES_PATTERN='^[[:space:]]*(-[[:space:]]+)?uses[[:space:]]*:'
 
 fail() {
