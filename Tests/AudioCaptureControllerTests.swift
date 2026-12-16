@@ -36,13 +36,16 @@ final class AudioCaptureControllerTests: XCTestCase {
         await controller.perform(.scrub(100))
         await controller.perform(.scrub(300))
         XCTAssertEqual(controller.state.playhead, 100)
-        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.phase, .scrubbing(resumePlayback: false))
         await controller.perform(.seek(160))
         await controller.perform(.seek(300))
         XCTAssertEqual(controller.state.playhead, 160)
-        await controller.perform(.stop)
-        XCTAssertEqual(controller.state.playhead, 10)
-        await controller.perform(.record)
+        XCTAssertEqual(controller.state.phase, .review)
+        for action in [AudioPanelAction.stop, .record, .resume, .pause, .retry, .saveAs] {
+            await controller.perform(action)
+        }
+        XCTAssertEqual(controller.state.playhead, 160)
+        XCTAssertEqual(recorder.events, [.record, .pause, .resume, .stop])
         XCTAssertEqual(controller.state.selection, 10 ..< 300)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         await controller.perform(.discard)
@@ -72,6 +75,20 @@ final class AudioCaptureControllerTests: XCTestCase {
             XCTAssertNil(controller.state.microphoneUID)
             requests = 0
         }
+    }
+
+    func testPermissionReplyAfterCleanupDoesNotStartRecording() async {
+        weak var pending: AudioCaptureController?
+        let controller = AudioCaptureController(settings: settings, recorder: recorder) {
+            pending?.cleanup()
+            return true
+        }
+        pending = controller
+        await controller.perform(.source(.both, microphoneUID: nil))
+        await controller.perform(.record)
+        XCTAssertEqual(controller.state.phase, .ready)
+        XCTAssertTrue(recorder.events.isEmpty)
+        XCTAssertFalse(controller.hasUnsavedRecording)
     }
 
     func testDeniedMicrophoneCanRetryWithSystemOnly() async {
@@ -133,6 +150,91 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertEqual(try AVAudioFile(forReading: saved).length, 321)
         XCTAssertFalse(controller.hasUnsavedRecording)
         XCTAssertEqual(controller.state.phase, .ready)
+    }
+
+    func testPreviewPauseScrubAndTrimNeverRestartTheRecorder() async {
+        let player = TestPlayer()
+        let controller = AudioCaptureController(settings: settings, recorder: recorder, makePlayback: player.start)
+        await controller.perform(.record)
+        await controller.perform(.pause)
+        await controller.perform(.play)
+        XCTAssertTrue(player.ranges.isEmpty)
+        await controller.perform(.stop)
+        await controller.perform(.trim(10 ..< 900))
+        await controller.perform(.play)
+        player.currentFrame = 250
+        await controller.perform(.pausePlayback)
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.playhead, 250)
+        await controller.perform(.play)
+        await controller.perform(.scrub(300))
+        await controller.perform(.play)
+        await controller.perform(.scrub(400))
+        XCTAssertEqual(controller.state.phase, .scrubbing(resumePlayback: true))
+        XCTAssertEqual(player.ranges, [10 ..< 900, 250 ..< 900])
+        XCTAssertEqual(player.stops, 2)
+        await controller.perform(.seek(410))
+        XCTAssertEqual(controller.state.phase, .playing)
+        XCTAssertEqual(player.ranges.last, 410 ..< 900)
+
+        await controller.perform(.trim(100 ..< 500))
+        XCTAssertEqual(controller.state.playhead, 100)
+        XCTAssertEqual(controller.state.phase, .review)
+        await controller.perform(.play)
+        XCTAssertEqual(player.ranges.last, 100 ..< 500)
+        player.update?(499)
+        XCTAssertEqual(controller.state.playhead, 499)
+        player.update?(500)
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.playhead, 100)
+        XCTAssertEqual(recorder.events, [.record, .pause, .stop])
+        controller.cleanup()
+    }
+
+    func testCanceledScrubIgnoresLateReleaseAndDoesNotResume() async {
+        let player = TestPlayer()
+        let controller = AudioCaptureController(settings: settings, recorder: recorder, makePlayback: player.start)
+        await controller.perform(.record)
+        await controller.perform(.stop)
+        await controller.perform(.play)
+        await controller.perform(.scrub(310))
+        await controller.perform(.cancelScrub)
+        await controller.perform(.seek(720))
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.playhead, 310)
+        XCTAssertEqual(player.ranges.count, 1)
+        await controller.perform(.scrub(500))
+        await controller.perform(.seek(501))
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.playhead, 501)
+        await controller.perform(.trim(100 ..< 600))
+        await controller.perform(.play)
+        await controller.perform(.scrub(599))
+        await controller.perform(.seek(600))
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.playhead, 100)
+        XCTAssertEqual(player.ranges.count, 2)
+        controller.cleanup()
+    }
+
+    func testPlaybackRetryRestoresTheOriginalRecordingWarning() async {
+        let player = TestPlayer()
+        recorder.stopError = .inputChanged
+        let controller = AudioCaptureController(settings: settings, recorder: recorder, makePlayback: player.start)
+        await controller.perform(.record)
+        await controller.perform(.stop)
+        let warning = controller.state.displayedMessage
+        player.shouldFail = true
+        await controller.perform(.play)
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertNotEqual(controller.state.displayedMessage, warning)
+        player.shouldFail = false
+        await controller.perform(.play)
+        XCTAssertEqual(controller.state.phase, .playing)
+        XCTAssertEqual(controller.state.displayedMessage, warning)
+        await controller.perform(.discard)
+        XCTAssertEqual(player.stops, 1)
+        XCTAssertFalse(controller.hasUnsavedRecording)
     }
 
     func testPlaybackRendersOnlySelectionWithoutUsingSpeakers() throws {
@@ -197,5 +299,30 @@ private final class TestRecorder: AudioRecording {
         if let stopError {
             throw stopError
         }
+    }
+}
+
+@MainActor
+private final class TestPlayer: AudioPlaying {
+    var currentFrame: Int64?
+    var ranges: [Range<Int64>] = []
+    var stops = 0
+    var shouldFail = false
+    var update: (@MainActor (Int64) -> Void)?
+
+    func start(
+        _: AudioClip, range: Range<Int64>, update: @escaping @MainActor (Int64) -> Void,
+    ) throws -> any AudioPlaying {
+        if shouldFail {
+            throw AudioRecordingError.noOutput
+        }
+        self.update = update
+        ranges.append(range)
+        return self
+    }
+
+    func stop() {
+        stops += 1
+        update = nil
     }
 }

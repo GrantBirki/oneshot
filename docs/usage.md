@@ -42,9 +42,11 @@ Scrolling capture is intentionally downward-only. Reverse movement is ignored in
 
 1. Choose **Capture Audio** from the OneShot menu or use the shortcut you set in Settings → Hotkeys → Audio. Using either again brings the same panel forward.
 2. The panel starts on **System Audio**. Click it to choose **Microphone** or **System + Mic**. Open the menu again to pick a specific mic or keep **System Default**.
-3. Press the red **Record** button. Use **Pause** and **Resume** to skip part of the recording. Press **Stop** to review the clip.
-4. Drag the yellow handles to trim. Click or drag the waveform to scrub within the selection. If the clip was playing, playback resumes when you let go. Stop returns to the start of the selection.
+3. Press the red **Record** button. **Pause** and **Resume** let you keep recording the same take. **Stop** finishes the recording and opens it for review.
+4. Drag either yellow handle to trim. **Play** previews the selection and changes to **Pause** during playback. Drag inside the selection to scrub. If the clip was playing, playback resumes when you let go inside the selection. Trimming or reaching the end returns you to the start of the selection.
 5. Click the checkmark to save, or drag the timer into Finder or an app that accepts files. Dragging exports a copy and leaves the panel open. Trash discards the temporary recording and leaves exported copies alone.
+
+Space pauses or resumes recording or playback while the panel has focus. It cannot start a new recording.
 
 For precise cuts, hold still on a handle or the waveform. The view zooms in 5× around the pointer and the timer shows milliseconds. Release to see the whole clip again. You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
 

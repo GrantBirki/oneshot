@@ -15,14 +15,17 @@ extension AudioRecorder: AudioRecording {}
 
 @MainActor
 final class AudioCaptureController {
+    typealias MakePlayback = @MainActor (AudioClip, Range<Int64>, @escaping @MainActor (Int64) -> Void) throws
+        -> any AudioPlaying
+
     private let settings: SettingsStore
     private let recorder: any AudioRecording
     private let microphoneAccess: () async -> Bool
     private var panel: AudioPanel?
     private var recording: AudioRecordingFile?
     private var clip: AudioClip?
-    private var playback: AudioPlayback?
-    private var resumeAfterScrubbing = false
+    private let makePlayback: MakePlayback
+    private var playback: any AudioPlaying?
     private var filename = ""
     private(set) var state = AudioPanelState()
     var isTerminating = false
@@ -31,9 +34,11 @@ final class AudioCaptureController {
         settings: SettingsStore,
         recorder: any AudioRecording = AudioRecorder(),
         microphoneAccess: @escaping () async -> Bool = AudioSource.requestMicrophoneAccess,
+        makePlayback: @escaping MakePlayback = { try AudioPlayback(clip: $0, range: $1, update: $2) },
     ) {
         self.settings = settings
         self.recorder = recorder
+        self.makePlayback = makePlayback
         self.microphoneAccess = microphoneAccess
         recorder.onProgress = { [weak self] elapsed, peak in
             guard let self, state.phase == .recording else { return }
@@ -76,23 +81,29 @@ final class AudioCaptureController {
         case (.ready, .close):
             cleanup()
         case (.recording, .pause), (.paused, .resume):
-            do {
-                if action == .pause {
-                    try recorder.pause()
-                    state.phase = .paused
-                } else {
-                    try recorder.resume()
-                    state.phase = .recording
-                }
-            } catch {
-                await finishRecording(message: error.localizedDescription)
-            }
+            await setRecordingPaused(action == .pause)
         case (.recording, .stop), (.paused, .stop):
             await finishRecording()
+        case let (.scrubbing(resume), _):
+            handleScrub(action, resume: resume)
+        case (.review, _), (.playing, _):
+            await review(action)
         default:
-            if state.isReviewing {
-                await review(action)
+            break
+        }
+    }
+
+    private func setRecordingPaused(_ paused: Bool) async {
+        do {
+            if paused {
+                try recorder.pause()
+                state.phase = .paused
+            } else {
+                try recorder.resume()
+                state.phase = .recording
             }
+        } catch {
+            await finishRecording(message: error.localizedDescription)
         }
     }
 
@@ -101,12 +112,15 @@ final class AudioCaptureController {
         state.message = nil
         panel?.update(state)
         do {
-            if state.source.includesMicrophone {
-                guard await microphoneAccess() else { throw AudioRecordingError.microphoneAccess }
+            let source = state.source
+            let uid = source.includesMicrophone ? state.microphoneUID : nil
+            if source.includesMicrophone {
+                let granted = await microphoneAccess()
+                guard state.phase == .busy, !isTerminating else { return }
+                guard granted else { throw AudioRecordingError.microphoneAccess }
             }
             let file = try AudioRecordingFile()
-            let uid = state.source.includesMicrophone ? state.microphoneUID : nil
-            try recorder.start(at: file.url, source: state.source, microphoneUID: uid)
+            try recorder.start(at: file.url, source: source, microphoneUID: uid)
             recording = file
             filename = FilenameFormatter.makeFilename(prefix: "audio", fileExtension: "wav")
             state.phase = .recording
@@ -132,6 +146,7 @@ final class AudioCaptureController {
             let result = try await Task.detached(priority: .userInitiated) {
                 try AudioClip(recording: recording)
             }.value
+            guard self.recording === recording else { return }
             clip = result
             if warning == nil, result.peaks.allSatisfy({ $0 == 0 }) {
                 warning = "No sound detected. Check the recording source and OneShot's permissions."
@@ -147,6 +162,7 @@ final class AudioCaptureController {
                 message: warning,
             )
         } catch {
+            guard self.recording === recording else { return }
             state = AudioPanelState(
                 source: state.source, microphoneUID: state.microphoneUID,
                 message: warning ?? "No audio could be read. Check the recording source and try again.",
@@ -158,23 +174,23 @@ final class AudioCaptureController {
 
     private func review(_ action: AudioPanelAction) async {
         switch action {
-        case .play where state.phase != .playing:
+        case .play where state.phase == .review:
             play()
-        case .pause where state.phase == .playing:
+        case .pausePlayback where state.phase == .playing:
             state.playhead = playback?.currentFrame ?? state.playhead
             stopPlayback()
-            state.phase = .playbackPaused
-        case .stop:
+        case let .scrub(frame) where state.selection.contains(frame):
+            let resume = state.phase == .playing
             stopPlayback()
-            state.playhead = state.selection.lowerBound
-        case let .scrub(frame), let .seek(frame):
-            scrub(to: frame, finished: action == .seek(frame))
+            state.phase = .scrubbing(resumePlayback: resume)
+            state.playhead = frame
         case let .trim(range) where !range.isEmpty && range.lowerBound >= 0 && range.upperBound <= state.totalFrames:
             stopPlayback()
             state.selection = range
             state.playhead = range.lowerBound
-        case .save, .retry, .saveAs:
+        case .save where !state.saveFailed, .retry where state.saveFailed, .saveAs where state.saveFailed:
             stopPlayback()
+            state.playbackFailed = false
             await save(chooseDestination: action == .saveAs)
         case .discard:
             cleanup()
@@ -183,16 +199,26 @@ final class AudioCaptureController {
         }
     }
 
-    private func scrub(to frame: Int64, finished: Bool) {
-        guard state.selection.contains(frame) else { return }
-        if state.phase == .playing {
-            stopPlayback()
-            resumeAfterScrubbing = true
-        }
-        state.playhead = frame
-        if finished, resumeAfterScrubbing {
-            resumeAfterScrubbing = false
-            play()
+    private func handleScrub(_ action: AudioPanelAction, resume: Bool) {
+        switch action {
+        case let .scrub(frame) where state.selection.contains(frame):
+            state.playhead = frame
+        case let .seek(frame):
+            state.phase = .review
+            // Reaching the out point has the same effect as finishing playback.
+            if frame == state.selection.upperBound {
+                state.playhead = state.selection.lowerBound
+                return
+            }
+            guard state.selection.contains(frame) else { return }
+            state.playhead = frame
+            if resume {
+                play()
+            }
+        case .cancelScrub:
+            state.phase = .review
+        default:
+            break
         }
     }
 
@@ -200,8 +226,8 @@ final class AudioCaptureController {
         guard let clip else { return }
         do {
             let range = state.playhead ..< state.selection.upperBound
-            playback = try AudioPlayback(clip: clip, range: range) { [weak self] frame in
-                guard let self else { return }
+            playback = try makePlayback(clip, range) { [weak self] frame in
+                guard let self, state.phase == .playing else { return }
                 if frame >= state.selection.upperBound {
                     stopPlayback()
                     state.playhead = state.selection.lowerBound
@@ -210,14 +236,14 @@ final class AudioCaptureController {
                 }
                 panel?.update(state)
             }
+            state.playbackFailed = false
             state.phase = .playing
         } catch {
-            state.message = "Couldn't play this clip. Check your sound output and try again."
+            state.playbackFailed = true
         }
     }
 
     private func stopPlayback() {
-        resumeAfterScrubbing = false
         playback?.stop()
         playback = nil
         state.phase = .review
@@ -250,8 +276,10 @@ extension AudioCaptureController {
                     _ = try clip.save(selection, in: directory, filename: filename)
                 }
             }.value
+            guard self.clip?.url == clip.url else { return }
             cleanup()
         } catch {
+            guard self.clip?.url == clip.url else { return }
             state.phase = .review
             state.message = "Couldn't save the audio. Check the folder or choose Save As."
             state.saveFailed = true

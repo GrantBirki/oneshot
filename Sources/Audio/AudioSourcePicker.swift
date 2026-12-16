@@ -6,9 +6,9 @@ final class AudioSourcePicker: NSPopUpButton, NSMenuDelegate {
     private var microphoneUID: String?
 
     init() {
-        super.init(frame: NSRect(x: 10, y: 14, width: 142, height: 32), pullsDown: true)
+        super.init(frame: NSRect(x: 114, y: 74, width: 132, height: 32), pullsDown: true)
         isBordered = false
-        font = .systemFont(ofSize: 12, weight: .medium)
+        font = .systemFont(ofSize: 13, weight: .medium)
         alignment = .left
         setAccessibilityLabel("Recording source")
         toolTip = "Choose what to record"

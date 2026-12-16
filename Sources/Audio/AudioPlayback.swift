@@ -1,8 +1,14 @@
 import AVFAudio
 
+@MainActor
+protocol AudioPlaying: AnyObject {
+    var currentFrame: Int64? { get }
+    func stop()
+}
+
 /// Only playback is connected to an output device. The engine never processes the exported samples.
 @MainActor
-final class AudioPlayback {
+final class AudioPlayback: AudioPlaying {
     private let engine: AVAudioEngine
     private let player = AVAudioPlayerNode()
     private var timer: Timer?

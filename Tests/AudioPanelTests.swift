@@ -23,13 +23,21 @@ final class AudioPanelTests: XCTestCase {
         record.performClick(nil)
         XCTAssertEqual(actions, [.record])
         panel.update(AudioPanelState(phase: .recording))
-        XCTAssertEqual(visible(), ["Pause", "Stop"])
+        XCTAssertEqual(visible(), ["Pause recording", "Stop recording"])
         panel.update(AudioPanelState(phase: .paused))
-        XCTAssertEqual(visible(), ["Resume recording", "Stop"])
+        XCTAssertEqual(visible(), ["Resume recording", "Stop recording"])
         panel.update(AudioPanelState(phase: .busy))
         XCTAssertTrue(visible().isEmpty)
         panel.update(review)
-        XCTAssertEqual(visible(), ["Play", "Pause", "Stop", "Save selection", "Discard recording"])
+        XCTAssertEqual(visible(), ["Play selection", "Save selection", "Discard recording"])
+        let play = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Play selection" })
+        play.performClick(nil)
+        var playing = review
+        playing.phase = .playing
+        panel.update(playing)
+        XCTAssertEqual(visible(), ["Pause playback", "Save selection", "Discard recording"])
+        XCTAssertEqual(play.accessibilityLabel(), "Pause playback")
+        play.performClick(nil)
         var failure = review
         failure.saveFailed = true
         failure.message = "Please choose another folder."
@@ -40,7 +48,7 @@ final class AudioPanelTests: XCTestCase {
             XCTAssertTrue(surface.bounds.contains(button.frame))
             button.performClick(nil)
         }
-        XCTAssertEqual(actions, [.record, .retry, .saveAs])
+        XCTAssertEqual(actions, [.record, .play, .pausePlayback, .retry, .saveAs])
     }
 
     func testTrimHandlesAdjustByTenMillisecondsOrIndividualFrames() throws {
@@ -229,5 +237,48 @@ final class AudioPanelTests: XCTestCase {
             phase: .review, peaks: [0.1, 0.6, 0.2], sampleRate: 48000, totalFrames: 144_000,
             selection: 48000 ..< 96000, playhead: 48000,
         )
+    }
+}
+
+extension AudioPanelTests {
+    func testSpaceRequiresExplicitRecordingAndIgnoresAnActiveGesture() throws {
+        let panel = AudioPanel()
+        defer { panel.close() }
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
+        let space = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,
+            context: nil, characters: " ", charactersIgnoringModifiers: " ",
+            isARepeat: false, keyCode: KeyboardKeyCode.space,
+        ))
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+        panel.update(AudioPanelState(source: .both))
+        panel.keyDown(with: space)
+        XCTAssertTrue(actions.isEmpty)
+        for phase in [AudioPanelState.Phase.recording, .paused, .busy, .review, .playing] {
+            var state = review
+            state.phase = phase
+            panel.update(state)
+            panel.keyDown(with: space)
+        }
+        XCTAssertEqual(actions, [.pause, .resume, .play, .pausePlayback])
+        panel.update(review)
+        let handle = try XCTUnwrap(waveform.subviews.first)
+        try handle.mouseDown(with: event(.leftMouseDown, in: waveform, at: handle.frame.midX))
+        panel.keyDown(with: space)
+        try handle.mouseUp(with: event(.leftMouseUp, in: waveform, at: handle.frame.midX))
+        try waveform.mouseDown(with: event(.leftMouseDown, in: waveform, at: waveform.bounds.midX))
+        panel.keyDown(with: space)
+        panel.resignKey()
+        XCTAssertEqual(actions, [.pause, .resume, .play, .pausePlayback, .scrub(72000), .cancelScrub])
+    }
+
+    func testVeryShortTrimShowsFramesInsteadOfZeroSeconds() {
+        var state = review
+        state.selection = 0 ..< 1
+        XCTAssertEqual(state.timeLabel, "1 frame")
+        state.selection = 0 ..< 64
+        XCTAssertEqual(state.timeLabel, "64 frames")
     }
 }
