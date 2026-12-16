@@ -68,14 +68,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     func start() {
         if let button = statusItem.button {
-            if let image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShot") {
-                button.image = image
-                button.imagePosition = .imageOnly
-            } else {
-                button.title = "OneShot"
-            }
-            button.setAccessibilityLabel("OneShot")
-            button.setAccessibilityHelp("Open OneShot capture and settings commands.")
+            Self.configureButton(button)
         } else {
             AppLog.app.error("Status item button unavailable")
         }
@@ -86,6 +79,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         updateScrollingTitle()
         refreshHotkeys()
         AppLog.app.info("Menu bar item started")
+    }
+
+    static func configureButton(_ button: NSStatusBarButton) {
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "OneShot"
+        button.setAccessibilityLabel(name)
+        button.setAccessibilityHelp("Open OneShot capture and settings commands.")
+        guard let aperture = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: name) else {
+            button.title = name
+            return
+        }
+
+        #if DEBUG
+            button.image = aperture.withSymbolConfiguration(.init(paletteColors: [.systemRed])) ?? aperture
+        #else
+            button.image = aperture
+        #endif
+        button.imagePosition = .imageOnly
     }
 
     func setVisible(_ isVisible: Bool) {
