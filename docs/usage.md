@@ -41,8 +41,8 @@ Scrolling capture is intentionally downward-only. Reverse movement is ignored in
 ## Capture Audio
 
 1. Choose **Capture Audio** from the OneShot menu or use the shortcut you set in Settings → Hotkeys → Audio. Using either again brings the same panel forward.
-2. The panel starts on **System Audio**. Click it to choose **Microphone** or **System + Mic**. Open the menu again to pick a specific mic or keep **System Default**.
-3. Press the red **Record** button. **Pause** and **Resume** let you keep recording the same take. **Stop** finishes the recording and opens it for review.
+2. Choose **System Audio**, **Microphone**, or **System + Mic**. OneShot starts with **System Audio** and remembers your last choice. Open the menu again to pick a specific mic for this take or keep **System Default**.
+3. Press the red **Record** button. Use the button beside it to **Pause** or **Resume** the same take. Press the red button again, now marked with a white square, to stop and review the recording.
 4. Drag either yellow handle to trim. **Play** previews the selection and changes to **Pause** during playback. Drag inside the selection to scrub. If the clip was playing, playback resumes when you let go inside the selection. Trimming or reaching the end returns you to the start of the selection.
 5. Click the checkmark to save the selection as a WAV in your save location, or click Trash to discard the recording.
 

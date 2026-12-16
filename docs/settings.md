@@ -4,7 +4,7 @@ This document describes the settings available in OneShot.
 
 For settings with a fixed list of choices, an unrecognized saved value falls back to the default listed below.
 
-The settings window is organized into General, Capture, Output, Preview, Hotkeys, and About tabs. The Capture tab contains the selection and sound controls.
+The settings window is organized into General, Capture, Output, Preview, Hotkeys, and About tabs. The Capture tab contains the selection, shutter sound, and audio panel controls.
 
 ## General
 
@@ -36,7 +36,9 @@ Notes:
 
 ## Capture Audio
 
-Each new panel starts on `System Audio`. Choose `Microphone` or `System + Mic` in the panel to include a mic. Open the same menu again to choose an input device. Your choice applies to this recording only.
+OneShot starts with `System Audio` and remembers the last mode you choose in the panel, including `Microphone` and `System + Mic`. Each new panel uses your Mac's default microphone. Open the source menu again to pick a different input for this recording.
+
+In Settings → Capture → Capture Audio, drag `Panel transparency` to adjust the background of the open panel. At 0% the background is solid. At 100% (the default) you see the full Liquid Glass effect. Turning on Reduce Transparency in macOS keeps the panel solid without changing your saved setting.
 
 The checkmark saves the selected audio as `audio_<timestamp>.wav` in your save location. If saving fails, the panel keeps your selection and offers Retry and Save As.
 

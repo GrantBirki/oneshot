@@ -53,7 +53,22 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 
-    func testMicrophoneSelectionRequiresRecordAndResetsOnDiscard() async {
+    func testCloseRemembersSourceWithoutStartingRecording() async {
+        let controller = AudioCaptureController(settings: settings, recorder: recorder) {
+            XCTFail("Selecting a source shouldn't request microphone access")
+            return false
+        }
+        for source in [AudioSource.both, .microphone, .system] {
+            await controller.perform(.source(source, microphoneUID: "external"))
+            await controller.perform(.close)
+            XCTAssertEqual(controller.state.source, source)
+            XCTAssertNil(controller.state.microphoneUID)
+            XCTAssertEqual(controller.state.phase, .ready)
+        }
+        XCTAssertTrue(recorder.events.isEmpty)
+    }
+
+    func testDiscardKeepsSourceAndResetsMicrophoneDevice() async {
         var requests = 0
         let controller = AudioCaptureController(settings: settings, recorder: recorder) {
             requests += 1
@@ -71,7 +86,7 @@ final class AudioCaptureControllerTests: XCTestCase {
             XCTAssertEqual(controller.state.source, source)
             await controller.perform(.stop)
             await controller.perform(.discard)
-            XCTAssertEqual(controller.state.source, .system)
+            XCTAssertEqual(controller.state.source, source)
             XCTAssertNil(controller.state.microphoneUID)
             requests = 0
         }
@@ -80,6 +95,9 @@ final class AudioCaptureControllerTests: XCTestCase {
     func testPermissionReplyAfterCleanupDoesNotStartRecording() async {
         weak var pending: AudioCaptureController?
         let controller = AudioCaptureController(settings: settings, recorder: recorder) {
+            XCTAssertEqual(pending?.state.phase, .starting)
+            await pending?.perform(.source(.system, microphoneUID: nil))
+            XCTAssertEqual(pending?.state.source, .both)
             pending?.cleanup()
             return true
         }
@@ -134,7 +152,8 @@ final class AudioCaptureControllerTests: XCTestCase {
         settings.previewEnabled = false
         settings.previewDisabledOutputBehavior = .clipboardOnly
         settings.saveLocationOption = .custom
-        let controller = AudioCaptureController(settings: settings, recorder: recorder)
+        let controller = AudioCaptureController(settings: settings, recorder: recorder) { true }
+        await controller.perform(.source(.both, microphoneUID: nil))
         await controller.perform(.record)
         await controller.perform(.stop)
         await controller.perform(.trim(123 ..< 444))
@@ -150,6 +169,7 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertEqual(try AVAudioFile(forReading: saved).length, 321)
         XCTAssertFalse(controller.hasUnsavedRecording)
         XCTAssertEqual(controller.state.phase, .ready)
+        XCTAssertEqual(controller.state.source, .both)
     }
 
     func testPreviewPauseScrubAndTrimNeverRestartTheRecorder() async {

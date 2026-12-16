@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CaptureSettingsPane: View {
     @ObservedObject var settings: SettingsStore
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State var selectionDimmingHexInput: String
     @FocusState var selectionDimmingHexFocused: Bool
     let playShutterSound: @MainActor (
@@ -103,6 +104,24 @@ struct CaptureSettingsPane: View {
                 .disabled(!settings.shutterSoundEnabled)
                 .listRowSeparator(.hidden)
                 .help("Set the shutter sound volume.")
+            }
+
+            Section("Capture Audio") {
+                LabeledContent("Panel transparency") {
+                    HStack(spacing: 8) {
+                        Slider(value: $settings.audioPanelTransparency, in: 0 ... 1, step: 0.01)
+                            .accessibilityLabel("Audio panel transparency")
+                        Text(settings.audioPanelTransparency, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
+                .disabled(reduceTransparency)
+                .help("Move left for a solid background or right for the full Liquid Glass effect.")
+                if reduceTransparency {
+                    Text("Reduce Transparency is on in macOS Accessibility settings.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .onChange(of: selectionDimmingHexFocused) { _, focused in

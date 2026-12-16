@@ -6,7 +6,7 @@ final class AudioSourcePicker: NSPopUpButton, NSMenuDelegate {
     private var microphoneUID: String?
 
     init() {
-        super.init(frame: NSRect(x: 114, y: 74, width: 132, height: 32), pullsDown: true)
+        super.init(frame: NSRect(x: 114, y: 70, width: 132, height: 32), pullsDown: true)
         isBordered = false
         font = .systemFont(ofSize: 13, weight: .medium)
         alignment = .left

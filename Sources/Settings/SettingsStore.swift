@@ -8,7 +8,6 @@ private typealias LegacyKeys = SettingsStoreLegacyKeys
 final class SettingsStore: ObservableObject {
     static let defaultSaveDelaySeconds: Double = 7
     static let maximumSaveDelaySeconds: Double = 3600
-    static let defaultShutterSoundVolume: Double = 1
 
     @Published var autoLaunchEnabled: Bool {
         didSet { defaults.set(autoLaunchEnabled, forKey: Keys.autoLaunchEnabled) }
@@ -107,7 +106,15 @@ final class SettingsStore: ObservableObject {
     }
 
     @Published var shutterSoundVolume: Double {
-        didSet { persistShutterSoundVolume() }
+        didSet { persistFraction(\.shutterSoundVolume, key: Keys.shutterSoundVolume) }
+    }
+
+    @Published var audioSource: AudioSource {
+        didSet { defaults.set(audioSource.rawValue, forKey: Keys.audioSource) }
+    }
+
+    @Published var audioPanelTransparency: Double {
+        didSet { persistFraction(\.audioPanelTransparency, key: Keys.audioPanelTransparency) }
     }
 
     @Published var hotkeySelection: Hotkey? {
@@ -247,7 +254,9 @@ final class SettingsStore: ObservableObject {
         filenamePrefix = defaults.string(forKey: Keys.filenamePrefix) ?? "screenshot"
         shutterSoundEnabled = defaults.object(forKey: Keys.shutterSoundEnabled) as? Bool ?? true
         shutterSound = loadEnum(key: Keys.shutterSound, defaultValue: .shutter)
-        shutterSoundVolume = Self.loadShutterSoundVolume(from: defaults)
+        shutterSoundVolume = Self.loadFraction(from: defaults, key: Keys.shutterSoundVolume)
+        audioSource = loadEnum(key: Keys.audioSource, defaultValue: .system)
+        audioPanelTransparency = Self.loadFraction(from: defaults, key: Keys.audioPanelTransparency)
 
         hotkeySelection = loadHotkey(
             keyCodeKey: Keys.hotkeySelectionKeyCode,
@@ -388,11 +397,11 @@ private extension SettingsStore {
         return ColorHexCodec.normalized(dimmingColorRaw) ?? ColorHexCodec.defaultSelectionDimmingColorHex
     }
 
-    static func loadShutterSoundVolume(from defaults: UserDefaults) -> Double {
-        let value = defaults.object(forKey: Keys.shutterSoundVolume) as? Double ?? defaultShutterSoundVolume
-        let clamped = clampVolume(value)
+    static func loadFraction(from defaults: UserDefaults, key: String) -> Double {
+        let value = defaults.object(forKey: key) as? Double ?? 1
+        let clamped = clampFraction(value)
         if clamped != value {
-            defaults.set(clamped, forKey: Keys.shutterSoundVolume)
+            defaults.set(clamped, forKey: key)
         }
         return clamped
     }
@@ -474,12 +483,13 @@ private extension SettingsStore {
         }
     }
 
-    func persistShutterSoundVolume() {
-        let clamped = Self.clampVolume(shutterSoundVolume)
-        if clamped != shutterSoundVolume {
-            shutterSoundVolume = clamped
+    func persistFraction(_ path: ReferenceWritableKeyPath<SettingsStore, Double>, key: String) {
+        let value = self[keyPath: path]
+        let clamped = Self.clampFraction(value)
+        if clamped != value {
+            self[keyPath: path] = clamped
         }
-        defaults.set(clamped, forKey: Keys.shutterSoundVolume)
+        defaults.set(clamped, forKey: key)
     }
 
     func persistSaveDelaySeconds() {
@@ -490,8 +500,8 @@ private extension SettingsStore {
         defaults.set(clamped, forKey: Keys.saveDelaySeconds)
     }
 
-    static func clampVolume(_ value: Double) -> Double {
-        guard value.isFinite else { return defaultShutterSoundVolume }
+    static func clampFraction(_ value: Double) -> Double {
+        guard value.isFinite else { return 1 }
         return min(max(value, 0), 1)
     }
 

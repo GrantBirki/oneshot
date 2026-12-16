@@ -19,6 +19,8 @@ enum SettingsStoreKeys {
     static let shutterSoundEnabled = "settings.shutterSoundEnabled"
     static let shutterSound = "settings.shutterSound"
     static let shutterSoundVolume = "settings.shutterSoundVolume"
+    static let audioSource = "settings.audioSource"
+    static let audioPanelTransparency = "settings.audioPanelTransparency"
     static let hotkeySelectionKeyCode = "settings.hotkeySelection.keyCode"
     static let hotkeySelectionModifiers = "settings.hotkeySelection.modifiers"
     static let hotkeyFullScreenKeyCode = "settings.hotkeyFullScreen.keyCode"

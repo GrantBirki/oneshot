@@ -27,7 +27,7 @@ final class AudioCaptureController {
     private let makePlayback: MakePlayback
     private var playback: any AudioPlaying?
     private var filename = ""
-    private(set) var state = AudioPanelState()
+    private(set) var state: AudioPanelState
     var isTerminating = false
 
     init(
@@ -37,6 +37,7 @@ final class AudioCaptureController {
         makePlayback: @escaping MakePlayback = { try AudioPlayback(clip: $0, range: $1, update: $2) },
     ) {
         self.settings = settings
+        state = AudioPanelState(source: settings.audioSource)
         self.recorder = recorder
         self.makePlayback = makePlayback
         self.microphoneAccess = microphoneAccess
@@ -57,7 +58,7 @@ final class AudioCaptureController {
     func show() {
         guard !isTerminating else { return }
         if panel == nil {
-            let panel = AudioPanel()
+            let panel = AudioPanel(transparency: settings.$audioPanelTransparency)
             panel.onAction = { [weak self] action in
                 Task { @MainActor in await self?.perform(action) }
             }
@@ -68,10 +69,11 @@ final class AudioCaptureController {
     }
 
     func perform(_ action: AudioPanelAction) async {
-        guard !isTerminating, state.phase != .busy else { return }
+        guard !isTerminating, !state.isBusy else { return }
         defer { panel?.update(state) }
         switch (state.phase, action) {
         case let (.ready, .source(source, microphoneUID)):
+            settings.audioSource = source
             state.source = source
             state.microphoneUID = microphoneUID
             state.message = nil
@@ -107,7 +109,7 @@ final class AudioCaptureController {
     }
 
     private func startRecording() async {
-        state.phase = .busy
+        state.phase = .starting
         state.message = nil
         panel?.update(state)
         do {
@@ -115,7 +117,7 @@ final class AudioCaptureController {
             let uid = source.includesMicrophone ? state.microphoneUID : nil
             if source.includesMicrophone {
                 let granted = await microphoneAccess()
-                guard state.phase == .busy, !isTerminating else { return }
+                guard state.phase == .starting, !isTerminating else { return }
                 guard granted else { throw AudioRecordingError.microphoneAccess }
             }
             let file = try AudioRecordingFile()
@@ -290,7 +292,7 @@ extension AudioCaptureController {
     }
 
     func confirmTermination() -> Bool {
-        if state.phase == .busy {
+        if state.isBusy {
             show()
             return false
         }
@@ -318,6 +320,6 @@ extension AudioCaptureController {
         clip = nil
         panel?.close()
         panel = nil
-        state = AudioPanelState()
+        state = AudioPanelState(source: settings.audioSource)
     }
 }

@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreAudio
 
-enum AudioSource: CaseIterable, Sendable {
+enum AudioSource: String, CaseIterable, Sendable {
     case system
     case microphone
     case both

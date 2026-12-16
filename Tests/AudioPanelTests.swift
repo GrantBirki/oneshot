@@ -51,6 +51,56 @@ final class AudioPanelTests: XCTestCase {
         XCTAssertEqual(actions, [.record, .play, .pausePlayback, .retry, .saveAs])
     }
 
+    func testRecordButtonStaysInPlaceAndStopsActiveOrPausedRecording() throws {
+        let panel = AudioPanel()
+        defer { panel.close() }
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let record = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }.first {
+            $0.accessibilityLabel() == "Record system audio"
+        })
+        let frame = record.frame
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+
+        panel.update(AudioPanelState(phase: .starting))
+        XCTAssertFalse(record.isHidden)
+        XCTAssertFalse(record.isEnabled)
+        record.performClick(nil)
+        XCTAssertTrue(actions.isEmpty)
+        for phase in [AudioPanelState.Phase.recording, .paused] {
+            panel.update(AudioPanelState(phase: phase))
+            XCTAssertEqual(record.frame, frame)
+            XCTAssertEqual(record.accessibilityLabel(), "Stop recording")
+            record.performClick(nil)
+        }
+        XCTAssertEqual(actions, [.stop, .stop])
+        panel.update(review)
+        XCTAssertTrue(record.isHidden)
+    }
+
+    func testPanelTransparencyUpdatesInPlaceDuringReview() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.audioPanelTransparency = 0.6
+        let panel = AudioPanel(transparency: settings.$audioPanelTransparency)
+        defer { panel.close() }
+        panel.update(review)
+        let glass = try XCTUnwrap(panel.contentView as? NSGlassEffectView)
+        let surface = try XCTUnwrap(glass.contentView as? AudioPanelSurface)
+        let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
+        XCTAssertEqual(surface.transparency, 0.6)
+        for amount in [0.0, 0.35, 1.0] {
+            settings.audioPanelTransparency = amount
+            XCTAssertEqual(surface.transparency, amount)
+            XCTAssertEqual(glass.alphaValue, 1)
+            XCTAssertEqual(surface.alphaValue, 1)
+            XCTAssertEqual(waveform.alphaValue, 1)
+            XCTAssertEqual(waveform.state.selection, review.selection)
+        }
+    }
+
     func testTrimHandlesAdjustByTenMillisecondsOrIndividualFrames() throws {
         let waveform = AudioWaveform(frame: NSRect(x: 0, y: 0, width: 332, height: 50))
         waveform.state = review
@@ -249,7 +299,7 @@ extension AudioPanelTests {
         panel.update(AudioPanelState(source: .both))
         panel.keyDown(with: space)
         XCTAssertTrue(actions.isEmpty)
-        for phase in [AudioPanelState.Phase.recording, .paused, .busy, .review, .playing] {
+        for phase in [AudioPanelState.Phase.starting, .recording, .paused, .busy, .review, .playing] {
             var state = review
             state.phase = phase
             panel.update(state)

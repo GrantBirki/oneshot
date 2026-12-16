@@ -1,19 +1,39 @@
 import AppKit
+import Combine
+
+final class AudioPanelSurface: NSView {
+    static let radius: CGFloat = 24
+    var transparency = 1.0 {
+        didSet { needsDisplay = true }
+    }
+
+    override func draw(_: NSRect) {
+        let amount = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : transparency
+        guard amount < 1 else { return }
+        NSColor.windowBackgroundColor.withAlphaComponent(1 - amount).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: Self.radius, yRadius: Self.radius).fill()
+    }
+
+    @objc func displayOptionsChanged(_: Notification) {
+        needsDisplay = true
+    }
+}
 
 @MainActor
 final class AudioPanel: NSPanel {
     var onAction: ((AudioPanelAction) -> Void)?
 
-    private let surface = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+    private let surface = AudioPanelSurface(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+    private var transparencyObservation: AnyCancellable?
     private let waveform = AudioWaveform(frame: NSRect(x: 14, y: 56, width: 332, height: 50))
     private let sourcePicker = AudioSourcePicker()
-    private let activeSource = NSImageView(frame: NSRect(x: 314, y: 19, width: 26, height: 22))
+    private let activeSource = NSImageView(frame: NSRect(x: 314, y: 21, width: 26, height: 22))
     private let timer = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator(frame: NSRect(x: 170, y: 50, width: 20, height: 20))
     private var buttons: [AudioPanelAction: NSButton] = [:]
 
-    init() {
+    init(transparency: Published<Double>.Publisher? = nil) {
         super.init(
             contentRect: surface.frame,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -37,15 +57,20 @@ final class AudioPanel: NSPanel {
         if #available(macOS 27, *) {
             glass.effectIsInteractive = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         }
-        glass.cornerRadius = 24
+        glass.cornerRadius = AudioPanelSurface.radius
         glass.contentView = surface
         surface.autoresizingMask = [.width, .height]
         contentView = glass
+        transparencyObservation = transparency?.removeDuplicates().assign(to: \.transparency, on: surface)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            surface, selector: #selector(AudioPanelSurface.displayOptionsChanged(_:)),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil,
+        )
 
         waveform.onAction = { [weak self] in self?.onAction?($0) }
         sourcePicker.onSelect = { [weak self] in self?.onAction?($0) }
         waveform.onTimeChange = { [weak self] in self?.updateTime() }
-        timer.frame = NSRect(x: 16, y: 21, width: 105, height: 18)
+        timer.frame = NSRect(x: 16, y: 23, width: 105, height: 18)
         timer.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         message.font = .systemFont(ofSize: 12)
         progress.style = .spinning
@@ -134,10 +159,11 @@ final class AudioPanel: NSPanel {
 
     private func updateControls(_ state: AudioPanelState) {
         let phase = state.phase
-        waveform.isHidden = phase == .ready || phase == .busy
+        let capturing = phase == .recording || phase == .paused
+        waveform.isHidden = phase == .ready || state.isBusy
         sourcePicker.isHidden = phase != .ready
-        activeSource.isHidden = phase != .recording && phase != .paused
-        if !activeSource.isHidden {
+        activeSource.isHidden = !capturing
+        if capturing {
             activeSource.image = NSImage(
                 systemSymbolName: state.source.symbol, accessibilityDescription: state.source.title,
             )
@@ -145,25 +171,22 @@ final class AudioPanel: NSPanel {
         }
         if phase == .ready {
             sourcePicker.update(source: state.source, microphoneUID: state.microphoneUID)
-            let label = "Record " + state.source.title.lowercased()
-            buttons[.record]?.setAccessibilityLabel(label)
-            buttons[.record]?.toolTip = label
         }
-        timer.isHidden = phase == .ready || phase == .busy
+        timer.isHidden = waveform.isHidden
         timer.textColor = phase == .recording ? .systemRed : .labelColor
         timer.setAccessibilityLabel(phase == .recording ? "Recording time" : "Elapsed time")
-        if phase == .busy {
+        if state.isBusy {
+            progress.setFrameOrigin(NSPoint(x: 170, y: phase == .starting ? 76 : 50))
             progress.startAnimation(nil)
         } else {
             progress.stopAnimation(nil)
         }
 
         let review = state.isReviewing
-        buttons[.record]?.isHidden = phase != .ready
+        updateRecordButton(state, capturing: capturing)
         buttons[.close]?.isHidden = phase != .ready
         buttons[.pause]?.isHidden = phase != .recording
         buttons[.resume]?.isHidden = phase != .paused
-        buttons[.stop]?.isHidden = phase != .recording && phase != .paused
         buttons[.play]?.isHidden = !review
         if review, let button = buttons[.play] {
             let playing = state.playbackAction == .pausePlayback
@@ -179,6 +202,18 @@ final class AudioPanel: NSPanel {
         buttons[.retry]?.isHidden = !review || !state.saveFailed
         buttons[.saveAs]?.isHidden = !review || !state.saveFailed
         updateMessage(state.displayedMessage, showRecovery: review && state.saveFailed)
+    }
+
+    private func updateRecordButton(_ state: AudioPanelState, capturing: Bool) {
+        guard let record = buttons[.record] else { return }
+        record.isHidden = state.isReviewing || state.phase == .busy
+        guard !record.isHidden else { return }
+        record.isEnabled = state.phase != .starting
+        let label = capturing ? "Stop recording" : "Record " + state.source.title.lowercased()
+        record.setAccessibilityLabel(label)
+        record.toolTip = label
+        record.image = Self.recordDot(stopping: capturing, pressed: false)
+        record.alternateImage = Self.recordDot(stopping: capturing, pressed: true)
     }
 
     private func updateMessage(_ text: String?, showRecovery: Bool) {
@@ -210,28 +245,18 @@ final class AudioPanel: NSPanel {
 private extension AudioPanel {
     func configureButtons() {
         func add(_ action: AudioPanelAction, _ label: String, _ symbol: String, _ center: CGFloat) {
-            let record = action == .record || action == .resume
             let tint: NSColor = action == .close ? .secondaryLabelColor : .labelColor
             let button = PreviewActionButton(
                 symbolName: symbol,
                 symbolPointSize: 14,
-                tintColor: record || action == .discard ? .systemRed : tint,
+                tintColor: action == .record || action == .discard ? .systemRed : tint,
                 backgroundColor: .clear,
                 hoverBackgroundColor: .quaternaryLabelColor,
                 accessibilityLabel: label,
                 identifier: "audio-\(action)",
             )
             let size: CGFloat = action == .record ? 48 : (action == .play ? 40 : 32)
-            let centerY: CGFloat = switch action {
-            case .record: 39
-            case .close: 90
-            default: 30
-            }
-            if record {
-                let diameter: CGFloat = action == .record ? 36 : 18
-                button.image = Self.recordDot(diameter: diameter, pressed: false)
-                button.alternateImage = Self.recordDot(diameter: diameter, pressed: true)
-            }
+            let centerY: CGFloat = action == .close ? 86 : 32
             button.frame = NSRect(x: center - size / 2, y: centerY - size / 2, width: size, height: size)
             button.toolTip = label
             register(button, for: action)
@@ -239,9 +264,8 @@ private extension AudioPanel {
         add(.record, "Record system audio", "circle.fill", 180)
         add(.close, "Close", "xmark", 330)
         add(.play, "Play selection", "play.fill", 180)
-        add(.pause, "Pause recording", "pause.fill", 159)
-        add(.resume, "Resume recording", "circle.fill", 159)
-        add(.stop, "Stop recording", "stop.fill", 201)
+        add(.pause, "Pause recording", "pause.fill", 226)
+        add(.resume, "Resume recording", "play.fill", 226)
         add(.save, "Save selection", "checkmark", 292)
         add(.discard, "Discard recording", "trash", 330)
         let retry = NSButton(title: "Retry", target: nil, action: nil)
@@ -252,8 +276,8 @@ private extension AudioPanel {
         register(saveAs, for: .saveAs)
     }
 
-    static func recordDot(diameter: CGFloat, pressed: Bool) -> NSImage {
-        let size = NSSize(width: diameter + 10, height: diameter + 10)
+    static func recordDot(stopping: Bool, pressed: Bool) -> NSImage {
+        let size = NSSize(width: 46, height: 46)
         return NSImage(size: size, flipped: false) { bounds in
             let inset: CGFloat = pressed ? 6 : 5
             let dot = NSBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset))
@@ -271,6 +295,10 @@ private extension AudioPanel {
             let top = red.blended(withFraction: pressed ? 0.08 : 0.16, of: pressed ? .black : .white) ?? red
             let bottom = red.blended(withFraction: pressed ? 0.2 : 0.09, of: .black) ?? red
             NSGradient(starting: top, ending: bottom)?.draw(in: dot, angle: -90)
+            if stopping {
+                NSColor.white.setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 16, dy: 16), xRadius: 3, yRadius: 3).fill()
+            }
             return true
         }
     }
@@ -283,7 +311,12 @@ private extension AudioPanel {
     }
 
     @objc private func performButton(_ button: NSButton) {
-        guard !waveform.isInteracting, let action = buttons.first(where: { $0.value === button })?.key else { return }
-        onAction?(action == .play ? waveform.state.playbackAction : action)
+        guard !waveform.isInteracting, !waveform.state.isBusy, !button.isHidden,
+              let action = buttons.first(where: { $0.value === button })?.key else { return }
+        switch action {
+        case .record: onAction?(waveform.state.phase == .ready ? .record : .stop)
+        case .play: onAction?(waveform.state.playbackAction)
+        default: onAction?(action)
+        }
     }
 }
