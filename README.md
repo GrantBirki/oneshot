@@ -22,8 +22,8 @@ Requires macOS Tahoe 26 or later on Apple silicon.
 
 - Selection, window, and full-screen capture.
 - Scrolling screenshots.
-- [Capture Audio](docs/usage.md#capture-audio) lets you record system audio, a microphone, or both. Scrub and trim the waveform, then save or drag out a 32-bit float WAV.
-- Floating preview with save/discard actions and drag-and-drop.
+- [Capture Audio](docs/usage.md#capture-audio) lets you record system audio, a microphone, or both. Scrub and trim the waveform, then save the selection as a 32-bit float WAV.
+- Floating screenshot preview with save/discard actions and drag-and-drop.
 - Optional clipboard copy + configurable save location and filename prefix.
 - Customizable hotkeys.
 - Optional auto-dismiss preview with save delay control.

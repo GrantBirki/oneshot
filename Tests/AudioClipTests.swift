@@ -1,7 +1,5 @@
-import AppKit
 import AVFoundation
 @testable import OneShot
-import UniformTypeIdentifiers
 import XCTest
 
 final class AudioClipTests: XCTestCase {
@@ -86,26 +84,6 @@ final class AudioClipTests: XCTestCase {
         let recovered = folder.appendingPathComponent("recovered.wav")
         try clip.write(1 ..< 2, to: recovered)
         XCTAssertEqual(try readWave(recovered, channels: 1), [0.125])
-    }
-
-    @MainActor
-    func testFilePromiseRetainsSelectionUntilWrittenToReceiverURL() throws {
-        let item = try makeClip([0, -1.25, 0.0625, 1], channels: 1).makeDragItem(
-            1 ..< 3, filename: "audio.wav", frame: NSRect(x: 0, y: 0, width: 40, height: 40),
-        ) { error in XCTAssertNil(error) }
-        let provider = try XCTUnwrap(item.item as? NSFilePromiseProvider)
-        let delegate = try XCTUnwrap(provider.delegate)
-        XCTAssertEqual(provider.fileType, UTType.wav.identifier)
-        XCTAssertEqual(delegate.filePromiseProvider(provider, fileNameForType: provider.fileType), "audio.wav")
-        let destination = folder.appendingPathComponent("receiver.wav")
-        let completion = expectation(description: "Receiver has its WAV")
-        delegate.filePromiseProvider(provider, writePromiseTo: destination) { error in
-            XCTAssertNil(error)
-            completion.fulfill()
-        }
-        wait(for: [completion], timeout: 1)
-        XCTAssertEqual(try readWave(destination, channels: 1), [-1.25, 0.0625])
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["receiver.wav"])
     }
 
     private func makeClip(_ samples: [Float], rate: Double = 48000, channels: UInt32 = 2) throws -> AudioClip {

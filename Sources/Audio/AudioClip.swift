@@ -26,7 +26,7 @@ struct AudioClip: Sendable {
         }.url
     }
 
-    /// Save As and a file promise both supply an exact, previously chosen destination.
+    /// Save As supplies the exact destination chosen in the save panel.
     func write(_ selection: Range<Int64>, to url: URL) throws {
         _ = try FileSaveService.publish(
             to: SaveDirectory(url: url.deletingLastPathComponent()),

@@ -3,13 +3,11 @@ import AppKit
 @MainActor
 final class AudioPanel: NSPanel {
     var onAction: ((AudioPanelAction) -> Void)?
-    var makeDragItem: ((NSRect) -> NSDraggingItem?)?
 
     private let surface = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
     private let waveform = AudioWaveform(frame: NSRect(x: 14, y: 56, width: 332, height: 50))
     private let sourcePicker = AudioSourcePicker()
     private let activeSource = NSImageView(frame: NSRect(x: 314, y: 19, width: 26, height: 22))
-    private let fileGrip = AudioFileGrip(frame: NSRect(x: 10, y: 14, width: 118, height: 32))
     private let timer = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator(frame: NSRect(x: 170, y: 50, width: 20, height: 20))
@@ -46,7 +44,6 @@ final class AudioPanel: NSPanel {
 
         waveform.onAction = { [weak self] in self?.onAction?($0) }
         sourcePicker.onSelect = { [weak self] in self?.onAction?($0) }
-        fileGrip.makeDragItem = { [weak self] in self?.makeDragItem?($0) }
         waveform.onTimeChange = { [weak self] in self?.updateTime() }
         timer.frame = NSRect(x: 16, y: 21, width: 105, height: 18)
         timer.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
@@ -54,7 +51,7 @@ final class AudioPanel: NSPanel {
         progress.style = .spinning
         progress.isDisplayedWhenStopped = false
         activeSource.contentTintColor = .secondaryLabelColor
-        for view in [waveform, timer, message, progress, sourcePicker, activeSource, fileGrip] {
+        for view in [waveform, timer, message, progress, sourcePicker, activeSource] {
             surface.addSubview(view)
         }
         configureButtons()
@@ -152,9 +149,7 @@ final class AudioPanel: NSPanel {
             buttons[.record]?.setAccessibilityLabel(label)
             buttons[.record]?.toolTip = label
         }
-        fileGrip.isHidden = !state.isReviewing
         timer.isHidden = phase == .ready || phase == .busy
-        timer.setFrameOrigin(NSPoint(x: state.isReviewing ? 34 : 16, y: 21))
         timer.textColor = phase == .recording ? .systemRed : .labelColor
         timer.setAccessibilityLabel(phase == .recording ? "Recording time" : "Elapsed time")
         if phase == .busy {

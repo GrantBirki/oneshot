@@ -1,6 +1,6 @@
 import Foundation
 
-/// The panel and any outstanding file promises share ownership of one private take.
+/// Keeps the temporary take alive through review and saving.
 final class AudioRecordingFile: Sendable {
     let url: URL
 

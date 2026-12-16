@@ -105,10 +105,6 @@ final class AudioPanelTests: XCTestCase {
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
         var actions: [AudioPanelAction] = []
         panel.onAction = { actions.append($0) }
-        panel.makeDragItem = { _ in
-            XCTFail("Scrubbing must never start a file drag")
-            return nil
-        }
 
         let center = waveform.bounds.midX
         try waveform.mouseDown(with: event(.leftMouseDown, in: waveform, at: center))
@@ -123,26 +119,23 @@ final class AudioPanelTests: XCTestCase {
         XCTAssertEqual(actions, [.scrub(72000), .scrub(48000), .scrub(95999), .seek(waveform.frame(at: center + 10))])
     }
 
-    func testExportStartsOnlyAfterDraggingTheTimer() throws {
+    func testReviewHasNoFileDragSourceAndSavesWithTheCheckmark() throws {
         let panel = AudioPanel()
         defer { panel.close() }
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
-        let grip = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioFileGrip }.first)
-        XCTAssertTrue(grip.isHidden)
         panel.update(review)
-        XCTAssertFalse(grip.isHidden)
-        var exports = 0
-        panel.makeDragItem = { _ in
-            exports += 1
-            return nil
-        }
-        try grip.mouseDown(with: event(.leftMouseDown, in: grip, at: 40))
-        try grip.mouseDragged(with: event(.leftMouseDragged, in: grip, at: 42))
-        XCTAssertEqual(exports, 0)
-        try grip.mouseDragged(with: event(.leftMouseDragged, in: grip, at: 50))
-        XCTAssertEqual(exports, 1)
-        panel.update(AudioPanelState(phase: .recording))
-        XCTAssertTrue(grip.isHidden)
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let timer = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
+        XCTAssertEqual(timer.stringValue, review.timeLabel)
+        XCTAssertFalse(timer.isSelectable)
+        XCTAssertFalse(surface.subviews.contains { !$0.isHidden && $0 is NSDraggingSource })
+
+        let save = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }.first {
+            $0.accessibilityLabel() == "Save selection"
+        })
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+        save.performClick(nil)
+        XCTAssertEqual(actions, [.save])
     }
 
     func testLeavingReviewCancelsTheScrubBeforeMouseUp() throws {

@@ -61,7 +61,6 @@ final class AudioCaptureController {
             panel.onAction = { [weak self] action in
                 Task { @MainActor in await self?.perform(action) }
             }
-            panel.makeDragItem = { [weak self] in self?.makeDragItem(frame: $0) }
             self.panel = panel
         }
         panel?.update(state)
@@ -283,16 +282,6 @@ extension AudioCaptureController {
             state.phase = .review
             state.message = "Couldn't save the audio. Check the folder or choose Save As."
             state.saveFailed = true
-        }
-    }
-
-    private func makeDragItem(frame: NSRect) -> NSDraggingItem? {
-        guard let clip, state.isReviewing else { return nil }
-        let url = clip.url
-        return clip.makeDragItem(state.selection, filename: filename, frame: frame) { [weak self] error in
-            guard let self, self.clip?.url == url, error != nil else { return }
-            state.message = "Couldn't export the audio. Try another destination."
-            panel?.update(state)
         }
     }
 

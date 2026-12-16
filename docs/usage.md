@@ -44,7 +44,7 @@ Scrolling capture is intentionally downward-only. Reverse movement is ignored in
 2. The panel starts on **System Audio**. Click it to choose **Microphone** or **System + Mic**. Open the menu again to pick a specific mic or keep **System Default**.
 3. Press the red **Record** button. **Pause** and **Resume** let you keep recording the same take. **Stop** finishes the recording and opens it for review.
 4. Drag either yellow handle to trim. **Play** previews the selection and changes to **Pause** during playback. Drag inside the selection to scrub. If the clip was playing, playback resumes when you let go inside the selection. Trimming or reaching the end returns you to the start of the selection.
-5. Click the checkmark to save, or drag the timer into Finder or an app that accepts files. Dragging exports a copy and leaves the panel open. Trash discards the temporary recording and leaves exported copies alone.
+5. Click the checkmark to save the selection as a WAV in your save location, or click Trash to discard the recording.
 
 Space pauses or resumes recording or playback while the panel has focus. It cannot start a new recording.
 
