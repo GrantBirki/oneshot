@@ -44,11 +44,13 @@ final class AudioTrimHandle: NSView {
     }
 
     override func drawFocusRingMask() {
-        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 3, yRadius: 3).fill()
+        let bar = focusRingMaskBounds
+        NSBezierPath(roundedRect: bar, xRadius: bar.width / 2, yRadius: bar.width / 2).fill()
     }
 
     override var focusRingMaskBounds: NSRect {
-        NSRect(x: isStart ? bounds.maxX - 6 : 0, y: 6, width: 6, height: bounds.height - 12)
+        let width: CGFloat = 4
+        return NSRect(x: isStart ? bounds.maxX - width : 0, y: 2, width: width, height: bounds.height - 4)
     }
 
     override func mouseDown(with event: NSEvent) {
