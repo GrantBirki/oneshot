@@ -30,6 +30,8 @@
 	<string>OneShot records the sound playing through your Mac's current output when you press Record.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>OneShot records your microphone only when you choose Microphone or System + Mic and press Record.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>OneShot needs screen recording access to capture screenshots.</string>
 </dict>

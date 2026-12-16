@@ -42,7 +42,7 @@ final class AudioCaptureWriterTests: XCTestCase {
             let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
             writer.append(buffer.audioBufferList, at: timestamp(0))
             if changed {
-                writer.outputChanged()
+                writer.fail(.outputChanged)
             }
             writer.append(buffer.audioBufferList, at: timestamp(100))
             writer.append(buffer.audioBufferList, at: timestamp(102))
@@ -50,6 +50,29 @@ final class AudioCaptureWriterTests: XCTestCase {
             XCTAssertThrowsError(try writer.finish())
             XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 2)
         }
+    }
+
+    func testMicrophoneOnlyKeepsMonoLevelAndStopsOnDisconnect() throws {
+        let recording = try AudioRecordingFile()
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1))
+        buffer.frameLength = 1
+        let sample: Float = -0.123456
+        buffer.floatChannelData?[0][0] = sample
+        let writer = try AudioCaptureWriter(url: recording.url, format: format.streamDescription.pointee)
+        writer.append(buffer.audioBufferList, at: timestamp(0))
+        writer.fail(.inputChanged)
+        writer.append(buffer.audioBufferList, at: timestamp(1))
+        XCTAssertThrowsError(try writer.finish()) {
+            XCTAssertEqual($0 as? AudioRecordingError, .inputChanged)
+        }
+        let file = try AVAudioFile(forReading: recording.url)
+        XCTAssertEqual(file.fileFormat.channelCount, 1)
+        XCTAssertEqual(file.fileFormat.sampleRate, 44100)
+        XCTAssertEqual(file.length, 1)
+        let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1))
+        try file.read(into: output)
+        XCTAssertEqual(output.floatChannelData?[0][0], sample)
     }
 
     func testChangedChannelCountDoesNotAppendCorruptedFrames() throws {

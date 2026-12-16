@@ -8,12 +8,17 @@ final class AudioCaptureControllerTests: XCTestCase {
     private let settings = SettingsStore(defaults: UserDefaults(suiteName: UUID().uuidString)!)
 
     func testRecordPauseReviewAndDiscard() async throws {
-        let controller = AudioCaptureController(settings: settings, recorder: recorder)
+        let controller = AudioCaptureController(settings: settings, recorder: recorder) {
+            XCTFail("System audio shouldn't request microphone access")
+            return false
+        }
         XCTAssertEqual(controller.state.phase, .ready)
         XCTAssertFalse(controller.hasUnsavedRecording)
         XCTAssertTrue(controller.confirmTermination())
         await controller.perform(.record)
         let url = try XCTUnwrap(recorder.url)
+        XCTAssertEqual(recorder.source, .system)
+        XCTAssertNil(recorder.microphoneUID)
         XCTAssertEqual(controller.state.phase, .recording)
         XCTAssertTrue(controller.hasUnsavedRecording)
         recorder.onProgress?(0.5, 0.25)
@@ -28,6 +33,10 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.phase, .review)
         XCTAssertEqual(controller.state.selection, 0 ..< 1024)
         await controller.perform(.trim(10 ..< 300))
+        await controller.perform(.scrub(100))
+        await controller.perform(.scrub(300))
+        XCTAssertEqual(controller.state.playhead, 100)
+        XCTAssertEqual(controller.state.phase, .review)
         await controller.perform(.seek(160))
         await controller.perform(.seek(300))
         XCTAssertEqual(controller.state.playhead, 160)
@@ -39,6 +48,48 @@ final class AudioCaptureControllerTests: XCTestCase {
         await controller.perform(.discard)
         XCTAssertFalse(controller.hasUnsavedRecording)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testMicrophoneSelectionRequiresRecordAndResetsOnDiscard() async {
+        var requests = 0
+        let controller = AudioCaptureController(settings: settings, recorder: recorder) {
+            requests += 1
+            return true
+        }
+        for source in [AudioSource.microphone, .both] {
+            await controller.perform(.source(source, microphoneUID: "external"))
+            XCTAssertEqual(requests, 0)
+            XCTAssertFalse(controller.hasUnsavedRecording)
+            await controller.perform(.record)
+            XCTAssertEqual(requests, 1)
+            XCTAssertEqual(recorder.source, source)
+            XCTAssertEqual(recorder.microphoneUID, "external")
+            await controller.perform(.source(.system, microphoneUID: nil))
+            XCTAssertEqual(controller.state.source, source)
+            await controller.perform(.stop)
+            await controller.perform(.discard)
+            XCTAssertEqual(controller.state.source, .system)
+            XCTAssertNil(controller.state.microphoneUID)
+            requests = 0
+        }
+    }
+
+    func testDeniedMicrophoneCanRetryWithSystemOnly() async {
+        let controller = AudioCaptureController(settings: settings, recorder: recorder) { false }
+        await controller.perform(.source(.both, microphoneUID: "external"))
+        await controller.perform(.record)
+        XCTAssertEqual(controller.state.phase, .ready)
+        XCTAssertEqual(controller.state.message, AudioRecordingError.microphoneAccess.localizedDescription)
+        XCTAssertEqual(controller.state.source, .both)
+        XCTAssertFalse(controller.hasUnsavedRecording)
+        XCTAssertTrue(recorder.events.isEmpty)
+
+        await controller.perform(.source(.system, microphoneUID: "external"))
+        XCTAssertNil(controller.state.message)
+        await controller.perform(.record)
+        XCTAssertEqual(recorder.source, .system)
+        XCTAssertNil(recorder.microphoneUID)
+        controller.cleanup()
     }
 
     func testPermissionFailureAndPartialTake() async {
@@ -110,13 +161,17 @@ private final class TestRecorder: AudioRecording {
     var stopError: AudioRecordingError?
     var events: [AudioPanelAction] = []
     var url: URL?
+    var source: AudioSource?
+    var microphoneUID: String?
 
-    func start(at url: URL) throws {
+    func start(at url: URL, source: AudioSource = .system, microphoneUID: String? = nil) throws {
         if let startError {
             throw startError
         }
         events.append(.record)
         self.url = url
+        self.source = source
+        self.microphoneUID = microphoneUID
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024))
         let samples = try XCTUnwrap(buffer.floatChannelData?[0])

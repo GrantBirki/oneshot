@@ -10,7 +10,7 @@ final class AudioPanelTests: XCTestCase {
         panel.onAction = { actions.append($0) }
         let glass = try XCTUnwrap(panel.contentView as? NSGlassEffectView)
         let surface = try XCTUnwrap(glass.contentView)
-        let buttons = surface.subviews.compactMap { $0 as? NSButton }
+        let buttons = surface.subviews.compactMap { $0 as? NSButton }.filter { !($0 is NSPopUpButton) }
         func visible() -> Set<String> {
             Set(buttons.filter { !$0.isHidden }.compactMap { $0.accessibilityLabel() })
         }
@@ -84,9 +84,100 @@ final class AudioPanelTests: XCTestCase {
         try start.mouseDown(with: event(.leftMouseDown, in: waveform, at: start.frame.midX))
         try start.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: -100))
         try start.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: 500))
-        XCTAssertEqual(actions, [.seek(72000), .trim(0 ..< 96000), .trim(95999 ..< 96000)])
+        XCTAssertEqual(actions, [.scrub(72000), .seek(72000), .trim(0 ..< 96000), .trim(95999 ..< 96000)])
         try start.mouseUp(with: event(.leftMouseUp, in: waveform, at: 500))
         XCTAssertNil(waveform.trimFrame)
+    }
+
+    func testScrubbingTracksThePointerInsideTheSelectionAndCommitsAtRelease() throws {
+        let panel = AudioPanel()
+        defer { panel.close() }
+        panel.update(review)
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+        panel.makeDragItem = { _ in
+            XCTFail("Scrubbing must never start a file drag")
+            return nil
+        }
+
+        let center = waveform.bounds.midX
+        try waveform.mouseDown(with: event(.leftMouseDown, in: waveform, at: center))
+        XCTAssertEqual(waveform.scrubFrame, 72000)
+        try waveform.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: -10))
+        XCTAssertEqual(waveform.scrubFrame, review.selection.lowerBound)
+        try waveform.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: -20))
+        try waveform.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: 500))
+        XCTAssertEqual(waveform.scrubFrame, review.selection.upperBound - 1)
+        try waveform.mouseUp(with: event(.leftMouseUp, in: waveform, at: center + 10))
+        XCTAssertNil(waveform.scrubFrame)
+        XCTAssertEqual(actions, [.scrub(72000), .scrub(48000), .scrub(95999), .seek(waveform.frame(at: center + 10))])
+    }
+
+    func testExportStartsOnlyAfterDraggingTheTimer() throws {
+        let panel = AudioPanel()
+        defer { panel.close() }
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let grip = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioFileGrip }.first)
+        XCTAssertTrue(grip.isHidden)
+        panel.update(review)
+        XCTAssertFalse(grip.isHidden)
+        var exports = 0
+        panel.makeDragItem = { _ in
+            exports += 1
+            return nil
+        }
+        try grip.mouseDown(with: event(.leftMouseDown, in: grip, at: 40))
+        try grip.mouseDragged(with: event(.leftMouseDragged, in: grip, at: 42))
+        XCTAssertEqual(exports, 0)
+        try grip.mouseDragged(with: event(.leftMouseDragged, in: grip, at: 50))
+        XCTAssertEqual(exports, 1)
+        panel.update(AudioPanelState(phase: .recording))
+        XCTAssertTrue(grip.isHidden)
+    }
+
+    func testLeavingReviewCancelsTheScrubBeforeMouseUp() throws {
+        let panel = AudioPanel()
+        defer { panel.close() }
+        panel.update(review)
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+
+        try waveform.mouseDown(with: event(.leftMouseDown, in: waveform, at: waveform.bounds.midX))
+        panel.update(AudioPanelState(phase: .busy))
+        XCTAssertNil(waveform.scrubFrame)
+        XCTAssertTrue(waveform.subviews.allSatisfy(\.isHidden))
+        try waveform.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: 200))
+        try waveform.mouseUp(with: event(.leftMouseUp, in: waveform, at: 200))
+        XCTAssertEqual(actions, [.scrub(72000)])
+    }
+
+    func testHoldToScrubKeepsThePointerAnchoredAndRestoresTheOverview() async throws {
+        let panel = AudioPanel()
+        defer { panel.close() }
+        panel.update(review)
+        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
+        let center = waveform.bounds.midX
+        let fineFrame = waveform.frame(at: center + 2)
+        let coarseFrame = waveform.frame(at: center + 10)
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+        try waveform.mouseDown(with: event(.leftMouseDown, in: waveform, at: center))
+        for _ in 0 ..< 100 {
+            if waveform.frame(at: center + 10) == fineFrame {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(waveform.frame(at: center), 72000)
+        try waveform.mouseDragged(with: event(.leftMouseDragged, in: waveform, at: center + 10))
+        try waveform.mouseUp(with: event(.leftMouseUp, in: waveform, at: center + 10))
+        XCTAssertEqual(actions, [.scrub(72000), .scrub(fineFrame), .seek(fineFrame)])
+        XCTAssertEqual(waveform.frame(at: center + 10), coarseFrame)
     }
 
     func testHoldingAHandleZoomsAtTheCutAndReleasingRestoresTheTimeline() async throws {
@@ -123,9 +214,9 @@ final class AudioPanelTests: XCTestCase {
         XCTAssertEqual(waveform.frame(at: waveform.bounds.maxX), review.totalFrames)
     }
 
-    private func event(_ type: NSEvent.EventType, in waveform: AudioWaveform, at position: CGFloat) throws -> NSEvent {
-        let window = try XCTUnwrap(waveform.window)
-        let point = waveform.convert(NSPoint(x: position, y: waveform.bounds.midY), to: nil)
+    private func event(_ type: NSEvent.EventType, in view: NSView, at position: CGFloat) throws -> NSEvent {
+        let window = try XCTUnwrap(view.window)
+        let point = view.convert(NSPoint(x: position, y: view.bounds.midY), to: nil)
         return try XCTUnwrap(NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil,

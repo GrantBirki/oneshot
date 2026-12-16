@@ -8,29 +8,31 @@ import Synchronization
 final class AudioCaptureWriter: @unchecked Sendable {
     private let url: URL
     private let format: AudioStreamBasicDescription
+    private let mixer: AudioMixer?
     private var file: ExtAudioFileRef?
     private var nextSampleTime: Float64?
     private let frameCount = Atomic<Int64>(0)
     private let peak = Atomic<UInt32>(0)
     private let failureCode = Atomic<UInt8>(0)
 
-    init(url: URL, format: AudioStreamBasicDescription) throws {
+    init(
+        url: URL, format: AudioStreamBasicDescription,
+        microphoneFormat: AudioStreamBasicDescription? = nil, maxFrames: Int = 0,
+    ) throws {
         self.url = url
-        self.format = format
-        let planar = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
-        guard format.mFormatID == kAudioFormatLinearPCM,
-              format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-              format.mFormatFlags & kAudioFormatFlagIsBigEndian == 0,
-              format.mBitsPerChannel == 32, format.mFramesPerPacket == 1,
-              format.mChannelsPerFrame > 0, format.mSampleRate > 0,
-              format.mBytesPerFrame == (planar ? 1 : format.mChannelsPerFrame) * 4
-        else { throw AudioRecordingError.unsupportedFormat }
-
-        var client = format
+        guard format.isCapturePCM else { throw AudioRecordingError.unsupportedFormat }
         var diskFormat = format
         diskFormat.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
         diskFormat.mBytesPerFrame = 4 * format.mChannelsPerFrame
         diskFormat.mBytesPerPacket = diskFormat.mBytesPerFrame
+        if let microphoneFormat {
+            mixer = try AudioMixer(system: format, microphone: microphoneFormat, maxFrames: maxFrames)
+            self.format = diskFormat
+        } else {
+            mixer = nil
+            self.format = format
+        }
+        var client = self.format
         try check(ExtAudioFileCreateWithURL(
             url as CFURL, kAudioFileCAFType, &diskFormat, nil, 0, &file,
         ))
@@ -60,11 +62,7 @@ final class AudioCaptureWriter: @unchecked Sendable {
         AudioRecordingError(rawValue: failureCode.load(ordering: .relaxed))
     }
 
-    func outputChanged() {
-        fail(.outputChanged)
-    }
-
-    private func fail(_ error: AudioRecordingError) {
+    func fail(_ error: AudioRecordingError) {
         _ = failureCode.compareExchange(expected: 0, desired: error.rawValue, ordering: .relaxed)
     }
 
@@ -74,6 +72,15 @@ final class AudioCaptureWriter: @unchecked Sendable {
 
     func append(_ input: UnsafePointer<AudioBufferList>, at time: AudioTimeStamp) {
         guard failureCode.load(ordering: .relaxed) == 0, let file else { return }
+        if let mixer {
+            guard var mixed = mixer.mix(input) else { return fail(.discontinuity) }
+            write(&mixed, at: time, to: file)
+        } else {
+            write(input, at: time, to: file)
+        }
+    }
+
+    private func write(_ input: UnsafePointer<AudioBufferList>, at time: AudioTimeStamp, to file: ExtAudioFileRef) {
         let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
         let planar = format.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0
         let channels = format.mChannelsPerFrame

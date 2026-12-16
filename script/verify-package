@@ -76,8 +76,8 @@ if ! codesign -d --entitlements :- "$APP_PATH" > "$ENTITLEMENTS_PATH" 2>/dev/nul
   echo -e "${RED}Unable to read application entitlements.${OFF}"
   exit 1
 fi
-if [[ -s "$ENTITLEMENTS_PATH" ]] && [[ "$(plutil -convert json -o - "$ENTITLEMENTS_PATH" 2>/dev/null)" != "{}" ]]; then
-  echo -e "${RED}Release application contains unexpected entitlements.${OFF}"
+if [[ "$(plutil -convert json -o - "$ENTITLEMENTS_PATH" 2>/dev/null)" != '{"com.apple.security.device.audio-input":true}' ]]; then
+  echo -e "${RED}Expected only the audio input entitlement.${OFF}"
   exit 1
 fi
 
@@ -109,6 +109,7 @@ minimum_system="$(plist_value LSMinimumSystemVersion)"
 ui_element="$(plist_value LSUIElement)"
 usage_description="$(plist_value NSScreenCaptureUsageDescription)"
 audio_description="$(plist_value NSAudioCaptureUsageDescription)"
+microphone_description="$(plist_value NSMicrophoneUsageDescription)"
 icon_name="$(plist_value CFBundleIconName)"
 git_sha="$(plist_value GIT_SHA)"
 
@@ -138,6 +139,10 @@ if [[ -z "$usage_description" ]]; then
 fi
 if [[ -z "$audio_description" ]]; then
   echo -e "${RED}NSAudioCaptureUsageDescription is missing or empty.${OFF}"
+  exit 1
+fi
+if [[ -z "$microphone_description" ]]; then
+  echo -e "${RED}NSMicrophoneUsageDescription is missing or empty.${OFF}"
   exit 1
 fi
 if [[ "$icon_name" != "AppIcon" || ! -f "$APP_PATH/Contents/Resources/AppIcon.icns" || ! -f "$APP_PATH/Contents/Resources/Assets.car" ]]; then

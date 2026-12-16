@@ -18,7 +18,7 @@ OneShot needs Screen Recording permission to capture screenshots:
 - System Settings → Privacy & Security → Screen Recording (or Screen & System Audio Recording)
 - Toggle OneShot on, then quit and relaunch the app
 
-The first time you press Record, macOS may ask for system audio recording access. You can review this under System Settings → Privacy & Security → Screen & System Audio Recording. OneShot doesn't need microphone access.
+macOS may ask for permission when you press Record. For system audio, check System Settings → Privacy & Security → Screen & System Audio Recording. For microphone access, check Privacy & Security → Microphone. OneShot only requests microphone access when you record with a mic.
 
 ## Capture Modes
 
@@ -41,16 +41,18 @@ Scrolling capture is intentionally downward-only. Reverse movement is ignored in
 ## Capture Audio
 
 1. Choose **Capture Audio** from the OneShot menu or use the shortcut you set in Settings → Hotkeys → Audio. Using either again brings the same panel forward.
-2. Press the red **Record** button. OneShot captures sound playing through your Mac's current output, including notifications routed there. It excludes OneShot's own sounds.
-3. Use **Pause** and **Resume** to skip part of the recording. Press **Stop** to review the clip.
-4. Drag the yellow handles to select what to keep. Click the waveform to seek. Play and Pause work within the selection. Stop returns to the start of the selection.
-5. Click the checkmark to save the selection, or drag the waveform into Finder or an app that accepts file drops. Dragging exports a copy and leaves the panel open. Trash discards the temporary recording and leaves exported copies alone.
+2. The panel starts on **System Audio**. Click it to choose **Microphone** or **System + Mic**. Open the menu again to pick a specific mic or keep **System Default**.
+3. Press the red **Record** button. Use **Pause** and **Resume** to skip part of the recording. Press **Stop** to review the clip.
+4. Drag the yellow handles to trim. Click or drag the waveform to scrub within the selection. If the clip was playing, playback resumes when you let go. Stop returns to the start of the selection.
+5. Click the checkmark to save, or drag the timer into Finder or an app that accepts files. Dragging exports a copy and leaves the panel open. Trash discards the temporary recording and leaves exported copies alone.
 
-For a closer look, hold a handle still for a moment. The waveform zooms in around that point and the timer shows its position to the millisecond. Release to see the whole clip again.
+For precise cuts, hold still on a handle or the waveform. The view zooms in 5× around the pointer and the timer shows milliseconds. Release to see the whole clip again. You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
 
-You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
+System audio includes notifications routed to your current output and excludes OneShot's own sounds. When recording both sources, use headphones to keep the mic from picking up your speakers.
 
-OneShot saves a 32-bit float WAV at the sample rate and channel count Core Audio delivers for the primary output stream. Trimming copies the selected samples without adjusting the volume or resampling. If you switch outputs or change the sample rate, recording stops so you can review any audio captured up to that point.
+OneShot saves a 32-bit float WAV. A single source keeps the sample rate, channels and levels delivered by Core Audio. **System + Mic** syncs the microphone to the system audio and mixes both at half gain into one file. Use a mono mic or one with the same channel count as your output. Trimming copies the selected samples without resampling.
+
+If the active device or audio format changes during a recording, OneShot stops and lets you review the audio it captured.
 
 ## Screenshot Preview
 

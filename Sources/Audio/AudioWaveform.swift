@@ -1,15 +1,17 @@
 import AppKit
 
 @MainActor
-final class AudioWaveform: NSView, NSDraggingSource {
+final class AudioWaveform: NSView {
     var onAction: ((AudioPanelAction) -> Void)?
-    var makeDragItem: ((NSRect) -> NSDraggingItem?)?
-    var onTrimChange: (() -> Void)?
+    var onTimeChange: (() -> Void)?
     var state = AudioPanelState() {
         didSet {
             needsDisplay = true
+            if state.totalFrames != oldValue.totalFrames || state.peaks != oldValue.peaks {
+                reviewBars = nil
+            }
             if oldValue.isReviewing, !state.isReviewing {
-                endTrim()
+                endGesture()
             } else if oldValue.isReviewing != state.isReviewing || oldValue.selection != state.selection {
                 updateHandles()
             }
@@ -18,7 +20,8 @@ final class AudioWaveform: NSView, NSDraggingSource {
 
     private let start = AudioTrimHandle(isStart: true)
     private let end = AudioTrimHandle(isStart: false)
-    private var mouseOrigin: NSPoint?
+    private var reviewBars: NSBezierPath?
+    private(set) var scrubFrame: Int64?
     private var activeHandle: AudioTrimHandle?
     private var zoomTask: Task<Void, Never>?
     private let zoomWidth: CGFloat = 1 / 5
@@ -35,11 +38,16 @@ final class AudioWaveform: NSView, NSDraggingSource {
         bounds.insetBy(dx: 14, dy: 1)
     }
 
+    private var selectionRect: NSRect {
+        let width = end.frame.minX - start.frame.maxX
+        return NSRect(x: start.frame.maxX, y: 0, width: width, height: bounds.height).intersection(bounds)
+    }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Audio waveform")
-        setAccessibilityHelp("Click to seek. Drag the waveform to export the selected audio.")
+        setAccessibilityHelp("Drag to scrub or drag either end to trim. Hold still to zoom in.")
         for handle in [start, end] {
             addSubview(handle)
         }
@@ -58,6 +66,18 @@ final class AudioWaveform: NSView, NSDraggingSource {
         true
     }
 
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard state.isReviewing else { return }
+        addCursorRect(selectionRect, cursor: .pointingHand)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        reviewBars = nil
+        updateHandles()
+    }
+
     func frame(at position: CGFloat) -> Int64 {
         let fraction = min(max((position - track.minX) / track.width, 0), 1)
         return Int64(((origin + fraction * span) * CGFloat(state.totalFrames)).rounded())
@@ -71,7 +91,7 @@ final class AudioWaveform: NSView, NSDraggingSource {
     fileprivate func beginTrim(_ handle: AudioTrimHandle) {
         activeHandle = handle
         needsDisplay = true
-        onTrimChange?()
+        onTimeChange?()
         scheduleZoom()
     }
 
@@ -79,16 +99,16 @@ final class AudioWaveform: NSView, NSDraggingSource {
         zoomTask?.cancel()
         zoomTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
-            guard !Task.isCancelled, let self, let trimFrame else { return }
+            guard !Task.isCancelled, let self, let frame = trimFrame ?? scrubFrame else { return }
             // Keep the grabbed sample under the pointer while the timeline expands around it.
-            let anchor = CGFloat(trimFrame) / CGFloat(state.totalFrames)
-            zoomOrigin = anchor * (1 - zoomWidth)
+            let anchor = CGFloat(frame) / CGFloat(state.totalFrames)
             let steps = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 9
             for step in 1 ... steps {
                 guard !Task.isCancelled else { return }
                 let remaining = 1 - CGFloat(step) / CGFloat(steps)
                 let width = zoomWidth + (1 - zoomWidth) * remaining * remaining
-                setViewport(origin: anchor * (1 - width), width: width)
+                zoomOrigin = anchor * (1 - width)
+                setViewport(origin: zoomOrigin, width: width)
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
@@ -101,27 +121,35 @@ final class AudioWaveform: NSView, NSDraggingSource {
             zoomTask?.cancel()
             // Dragging past the edge pans the magnified view through the rest of the clip.
             let overflow = position - min(max(position, track.minX), track.maxX)
-            let offset = min(max(zoomOrigin + overflow / track.width, 0), 1 - zoomWidth)
-            setViewport(origin: offset, width: zoomWidth)
+            let offset = min(max(zoomOrigin + overflow / track.width, 0), 1 - span)
+            if offset != origin {
+                setViewport(origin: offset, width: span)
+            }
         }
         return frame(at: position)
     }
 
-    fileprivate func endTrim() {
+    fileprivate func endGesture() {
         zoomTask?.cancel()
         activeHandle = nil
-        setViewport(origin: 0, width: 1)
-        onTrimChange?()
+        scrubFrame = nil
+        if !state.isReviewing || span != 1 {
+            setViewport(origin: 0, width: 1)
+        }
+        needsDisplay = true
+        onTimeChange?()
     }
 
     private func setViewport(origin: CGFloat, width: CGFloat) {
         self.origin = origin
         span = width
+        reviewBars = nil
         updateHandles()
         needsDisplay = true
     }
 
     private func updateHandles() {
+        defer { window?.invalidateCursorRects(for: self) }
         for handle in [start, end] {
             guard state.isReviewing else {
                 handle.isHidden = true
@@ -143,12 +171,37 @@ final class AudioWaveform: NSView, NSDraggingSource {
     override func draw(_: NSRect) {
         guard !state.peaks.isEmpty else {
             NSColor.tertiaryLabelColor.setFill()
-            NSRect(x: 0, y: bounds.midY - 0.5, width: bounds.width, height: 1).fill()
+            for offset in stride(from: 1.0, to: bounds.width, by: 3) {
+                NSBezierPath(ovalIn: NSRect(x: offset, y: bounds.midY - 1, width: 2, height: 2)).fill()
+            }
             return
         }
+        guard state.isReviewing else {
+            NSColor.labelColor.setFill()
+            makeBars().fill()
+            return
+        }
+
+        // Scrubbing and playback move the cursor over the same waveform.
+        let bars = reviewBars ?? makeBars()
+        reviewBars = bars
+        NSColor.tertiaryLabelColor.setFill()
+        bars.fill()
+        NSGraphicsContext.saveGraphicsState()
+        selectionRect.clip()
+        NSColor.labelColor.setFill()
+        bars.fill()
+        NSGraphicsContext.restoreGraphicsState()
+        if activeHandle == nil {
+            drawPlayhead()
+        }
+    }
+
+    private func makeBars() -> NSBezierPath {
+        let path = NSBezierPath()
         let review = state.isReviewing
         let area = review ? track : bounds
-        let bars = Int(area.width / 3)
+        let bars = max(1, Int(area.width / 3))
         let peaks = state.peaks
         let count = review ? bars : min(bars, peaks.count)
         for index in 0 ..< count {
@@ -156,17 +209,21 @@ final class AudioWaveform: NSView, NSDraggingSource {
             let height = max(2, (area.height - 8) * CGFloat(min(1, peak).squareRoot()))
             let center = area.minX + (CGFloat(index) + 0.5) * area.width / CGFloat(bars)
             let rect = NSRect(x: center - 1, y: area.midY - height / 2, width: 2, height: height)
-            let selected = !review || (center >= start.frame.maxX && center < end.frame.minX)
-            (selected ? NSColor.labelColor : .tertiaryLabelColor).setFill()
-            NSBezierPath(roundedRect: rect, xRadius: 1, yRadius: 1).fill()
+            path.appendRoundedRect(rect, xRadius: 1, yRadius: 1)
         }
-        guard review, activeHandle == nil else { return }
-        let playhead = position(of: state.playhead)
-        guard playhead > start.frame.maxX + 2, playhead < end.frame.minX - 2 else { return }
-        NSColor.windowBackgroundColor.withAlphaComponent(0.7).setFill()
-        NSRect(x: playhead - 1.5, y: 2, width: 3, height: bounds.height - 4).fill()
+        return path
+    }
+
+    private func drawPlayhead() {
+        let playhead = position(of: scrubFrame ?? state.playhead)
+        guard scrubFrame != nil || (playhead > start.frame.maxX + 2 && playhead < end.frame.minX - 2) else { return }
+        let width: CGFloat = scrubFrame == nil ? 1 : 2
+        let marker = NSRect(x: playhead - width / 2, y: 1, width: width, height: bounds.height - 2)
+        NSColor.windowBackgroundColor.withAlphaComponent(0.8).setFill()
+        marker.insetBy(dx: -1, dy: 0).fill()
         NSColor.labelColor.setFill()
-        NSRect(x: playhead - 0.5, y: 2, width: 1, height: bounds.height - 4).fill()
+        marker.fill()
+        NSBezierPath(ovalIn: NSRect(x: playhead - 2.5, y: bounds.maxY - 5, width: 5, height: 5)).fill()
     }
 
     private func peakForBar(_ index: Int, of bars: Int) -> Float {
@@ -181,27 +238,34 @@ final class AudioWaveform: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         guard state.isReviewing else { return }
         window?.makeFirstResponder(nil)
-        mouseOrigin = convert(event.locationInWindow, from: nil)
+        scrub(to: event)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard state.isReviewing, let point = mouseOrigin else { return }
-        let here = convert(event.locationInWindow, from: nil)
-        let icon = NSRect(x: here.x - 20, y: here.y - 20, width: 40, height: 40)
-        guard hypot(point.x - here.x, point.y - here.y) >= 4, let item = makeDragItem?(icon) else { return }
-        mouseOrigin = nil
-        beginDraggingSession(with: [item], event: event, source: self)
+        guard scrubFrame != nil else { return }
+        scrub(to: event)
     }
 
-    override func mouseUp(with _: NSEvent) {
-        defer { mouseOrigin = nil }
-        guard state.isReviewing, let point = mouseOrigin else { return }
+    override func mouseUp(with event: NSEvent) {
+        guard scrubFrame != nil else { return }
+        let frame = selectedFrame(at: event)
+        endGesture()
+        onAction?(.seek(frame))
+    }
+
+    private func scrub(to event: NSEvent) {
+        let frame = selectedFrame(at: event)
+        guard frame != scrubFrame else { return }
+        scrubFrame = frame
+        needsDisplay = true
+        onTimeChange?()
+        onAction?(.scrub(frame))
+    }
+
+    private func selectedFrame(at event: NSEvent) -> Int64 {
+        let point = convert(event.locationInWindow, from: nil)
         let range = state.selection
-        onAction?(.seek(max(range.lowerBound, min(range.upperBound - 1, frame(at: point.x)))))
-    }
-
-    func draggingSession(_: NSDraggingSession, sourceOperationMaskFor _: NSDraggingContext) -> NSDragOperation {
-        .copy
+        return max(range.lowerBound, min(range.upperBound - 1, dragFrame(at: point.x)))
     }
 }
 
@@ -270,7 +334,7 @@ private final class AudioTrimHandle: NSView {
     }
 
     override func mouseUp(with _: NSEvent) {
-        (superview as? AudioWaveform)?.endTrim()
+        (superview as? AudioWaveform)?.endGesture()
     }
 
     override func resignFirstResponder() -> Bool {

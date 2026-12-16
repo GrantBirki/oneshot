@@ -2,6 +2,8 @@ import AppKit
 
 enum AudioPanelAction: Hashable {
     case record, pause, resume, stop, play, save, discard, close, retry, saveAs
+    case source(AudioSource, microphoneUID: String?)
+    case scrub(Int64)
     case seek(Int64)
     case trim(Range<Int64>)
 }
@@ -12,6 +14,8 @@ struct AudioPanelState {
     }
 
     var phase: Phase = .ready
+    var source: AudioSource = .system
+    var microphoneUID: String?
     var peaks: [Float] = []
     var elapsed: TimeInterval = 0
     var sampleRate: Double = 0
@@ -48,6 +52,9 @@ final class AudioPanel: NSPanel {
 
     private let surface = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
     private let waveform = AudioWaveform(frame: NSRect(x: 14, y: 56, width: 332, height: 50))
+    private let sourcePicker = AudioSourcePicker()
+    private let activeSource = NSImageView(frame: NSRect(x: 314, y: 19, width: 26, height: 22))
+    private let fileGrip = AudioFileGrip(frame: NSRect(x: 10, y: 14, width: 118, height: 32))
     private let timer = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator(frame: NSRect(x: 170, y: 20, width: 20, height: 20))
@@ -83,14 +90,16 @@ final class AudioPanel: NSPanel {
         contentView = glass
 
         waveform.onAction = { [weak self] in self?.onAction?($0) }
-        waveform.makeDragItem = { [weak self] in self?.makeDragItem?($0) }
-        waveform.onTrimChange = { [weak self] in self?.updateTime() }
+        sourcePicker.onSelect = { [weak self] in self?.onAction?($0) }
+        fileGrip.makeDragItem = { [weak self] in self?.makeDragItem?($0) }
+        waveform.onTimeChange = { [weak self] in self?.updateTime() }
         timer.frame = NSRect(x: 16, y: 21, width: 105, height: 18)
         timer.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         message.font = .systemFont(ofSize: 12)
         progress.style = .spinning
         progress.isDisplayedWhenStopped = false
-        for view in [waveform, timer, message, progress] {
+        activeSource.contentTintColor = .secondaryLabelColor
+        for view in [waveform, timer, message, progress, sourcePicker, activeSource, fileGrip] {
             surface.addSubview(view)
         }
         configureButtons()
@@ -146,6 +155,7 @@ final class AudioPanel: NSPanel {
         waveform.state = state
         updateTime()
         if previous.phase != state.phase || previous.message != state.message ||
+            previous.source != state.source || previous.microphoneUID != state.microphoneUID ||
             previous.saveFailed != state.saveFailed
         {
             updateControls(state)
@@ -155,7 +165,7 @@ final class AudioPanel: NSPanel {
     private func updateTime() {
         let state = waveform.state
         let time: String
-        if let frame = waveform.trimFrame {
+        if let frame = waveform.trimFrame ?? waveform.scrubFrame.map({ $0 - state.selection.lowerBound }) {
             let millis = Int((Double(frame) * 1000 / state.sampleRate).rounded())
             time = String(format: "%d:%02d.%03d", millis / 60000, millis / 1000 % 60, millis % 1000)
         } else {
@@ -168,6 +178,23 @@ final class AudioPanel: NSPanel {
 
     private func updateControls(_ state: AudioPanelState) {
         let phase = state.phase
+        sourcePicker.isHidden = phase != .ready
+        activeSource.isHidden = phase != .recording && phase != .paused
+        if !activeSource.isHidden {
+            activeSource.image = NSImage(
+                systemSymbolName: state.source.symbol, accessibilityDescription: state.source.title,
+            )
+            activeSource.toolTip = state.source.title
+        }
+        if phase == .ready {
+            sourcePicker.update(source: state.source, microphoneUID: state.microphoneUID)
+            let label = "Record " + state.source.title.lowercased()
+            buttons[.record]?.setAccessibilityLabel(label)
+            buttons[.record]?.toolTip = label
+        }
+        fileGrip.isHidden = !state.isReviewing
+        timer.isHidden = phase == .ready || phase == .busy
+        timer.setFrameOrigin(NSPoint(x: state.isReviewing ? 34 : 16, y: 21))
         timer.textColor = phase == .recording ? .systemRed : .labelColor
         timer.setAccessibilityLabel(phase == .recording ? "Recording time" : "Elapsed time")
         if phase == .busy {
@@ -224,7 +251,7 @@ final class AudioPanel: NSPanel {
             let isRecord = action == .record
             let button = PreviewActionButton(
                 symbolName: symbol,
-                symbolPointSize: isRecord ? 29 : 14,
+                symbolPointSize: isRecord ? 29 : (action == .resume ? 20 : 14),
                 tintColor: isRecord || action == .resume || action == .discard ? .systemRed : .labelColor,
                 backgroundColor: .clear,
                 hoverBackgroundColor: .quaternaryLabelColor,

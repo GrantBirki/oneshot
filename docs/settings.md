@@ -36,6 +36,8 @@ Notes:
 
 ## Capture Audio
 
+Each new panel starts on `System Audio`. Choose `Microphone` or `System + Mic` in the panel to include a mic. Open the same menu again to choose an input device. Your choice applies to this recording only.
+
 The checkmark saves the selected audio as `audio_<timestamp>.wav` in your save location. If saving fails, the panel keeps your selection and offers Retry and Save As.
 
 The [audio panel](usage.md#capture-audio) stays open until you save or discard the clip. Screenshot naming, clipboard, and preview settings don't apply to audio.

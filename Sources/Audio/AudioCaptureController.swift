@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 protocol AudioRecording: AnyObject {
     var onInterruption: ((String) -> Void)? { get set }
     var onProgress: ((TimeInterval, Float) -> Void)? { get set }
-    func start(at url: URL) throws
+    func start(at url: URL, source: AudioSource, microphoneUID: String?) throws
     func pause() throws
     func resume() throws
     func stop() throws
@@ -17,17 +17,24 @@ extension AudioRecorder: AudioRecording {}
 final class AudioCaptureController {
     private let settings: SettingsStore
     private let recorder: any AudioRecording
+    private let microphoneAccess: () async -> Bool
     private var panel: AudioPanel?
     private var recording: AudioRecordingFile?
     private var clip: AudioClip?
     private var playback: AudioPlayback?
+    private var resumeAfterScrubbing = false
     private var filename = ""
     private(set) var state = AudioPanelState()
     var isTerminating = false
 
-    init(settings: SettingsStore, recorder: any AudioRecording = AudioRecorder()) {
+    init(
+        settings: SettingsStore,
+        recorder: any AudioRecording = AudioRecorder(),
+        microphoneAccess: @escaping () async -> Bool = AudioSource.requestMicrophoneAccess,
+    ) {
         self.settings = settings
         self.recorder = recorder
+        self.microphoneAccess = microphoneAccess
         recorder.onProgress = { [weak self] elapsed, peak in
             guard let self, state.phase == .recording else { return }
             state.elapsed = elapsed
@@ -60,8 +67,12 @@ final class AudioCaptureController {
         guard !isTerminating, state.phase != .busy else { return }
         defer { panel?.update(state) }
         switch (state.phase, action) {
+        case let (.ready, .source(source, microphoneUID)):
+            state.source = source
+            state.microphoneUID = microphoneUID
+            state.message = nil
         case (.ready, .record):
-            startRecording()
+            await startRecording()
         case (.ready, .close):
             cleanup()
         case (.recording, .pause), (.paused, .resume):
@@ -85,17 +96,23 @@ final class AudioCaptureController {
         }
     }
 
-    private func startRecording() {
-        state = AudioPanelState(phase: .busy)
+    private func startRecording() async {
+        state.phase = .busy
+        state.message = nil
         panel?.update(state)
         do {
+            if state.source.includesMicrophone {
+                guard await microphoneAccess() else { throw AudioRecordingError.microphoneAccess }
+            }
             let file = try AudioRecordingFile()
-            try recorder.start(at: file.url)
+            let uid = state.source.includesMicrophone ? state.microphoneUID : nil
+            try recorder.start(at: file.url, source: state.source, microphoneUID: uid)
             recording = file
             filename = FilenameFormatter.makeFilename(prefix: "audio", fileExtension: "wav")
             state.phase = .recording
         } catch {
-            state = AudioPanelState(message: error.localizedDescription)
+            state.phase = .ready
+            state.message = error.localizedDescription
         }
     }
 
@@ -117,10 +134,12 @@ final class AudioCaptureController {
             }.value
             clip = result
             if warning == nil, result.peaks.allSatisfy({ $0 == 0 }) {
-                warning = "No sound detected. Check playback and OneShot's system audio recording permission."
+                warning = "No sound detected. Check the recording source and OneShot's permissions."
             }
             state = AudioPanelState(
                 phase: .review,
+                source: state.source,
+                microphoneUID: state.microphoneUID,
                 peaks: result.peaks,
                 sampleRate: result.sampleRate,
                 totalFrames: result.totalFrames,
@@ -128,7 +147,10 @@ final class AudioCaptureController {
                 message: warning,
             )
         } catch {
-            state = AudioPanelState(message: warning ?? "No audio could be read. Check playback and try again.")
+            state = AudioPanelState(
+                source: state.source, microphoneUID: state.microphoneUID,
+                message: warning ?? "No audio could be read. Check the recording source and try again.",
+            )
         }
         self.recording = nil
         panel?.update(state)
@@ -145,13 +167,8 @@ final class AudioCaptureController {
         case .stop:
             stopPlayback()
             state.playhead = state.selection.lowerBound
-        case let .seek(frame) where state.selection.contains(frame):
-            let playing = state.phase == .playing
-            stopPlayback()
-            state.playhead = frame
-            if playing {
-                play()
-            }
+        case let .scrub(frame), let .seek(frame):
+            scrub(to: frame, finished: action == .seek(frame))
         case let .trim(range) where !range.isEmpty && range.lowerBound >= 0 && range.upperBound <= state.totalFrames:
             stopPlayback()
             state.selection = range
@@ -163,6 +180,19 @@ final class AudioCaptureController {
             cleanup()
         default:
             break
+        }
+    }
+
+    private func scrub(to frame: Int64, finished: Bool) {
+        guard state.selection.contains(frame) else { return }
+        if state.phase == .playing {
+            stopPlayback()
+            resumeAfterScrubbing = true
+        }
+        state.playhead = frame
+        if finished, resumeAfterScrubbing {
+            resumeAfterScrubbing = false
+            play()
         }
     }
 
@@ -187,11 +217,14 @@ final class AudioCaptureController {
     }
 
     private func stopPlayback() {
+        resumeAfterScrubbing = false
         playback?.stop()
         playback = nil
         state.phase = .review
     }
+}
 
+extension AudioCaptureController {
     private func save(chooseDestination: Bool) async {
         guard let clip else { return }
         let destination: URL?
