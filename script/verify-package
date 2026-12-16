@@ -108,6 +108,7 @@ build_version="$(plist_value CFBundleVersion)"
 minimum_system="$(plist_value LSMinimumSystemVersion)"
 ui_element="$(plist_value LSUIElement)"
 usage_description="$(plist_value NSScreenCaptureUsageDescription)"
+audio_description="$(plist_value NSAudioCaptureUsageDescription)"
 icon_name="$(plist_value CFBundleIconName)"
 git_sha="$(plist_value GIT_SHA)"
 
@@ -133,6 +134,10 @@ if [[ "$ui_element" != "true" ]]; then
 fi
 if [[ -z "$usage_description" ]]; then
   echo -e "${RED}NSScreenCaptureUsageDescription is missing or empty.${OFF}"
+  exit 1
+fi
+if [[ -z "$audio_description" ]]; then
+  echo -e "${RED}NSAudioCaptureUsageDescription is missing or empty.${OFF}"
   exit 1
 fi
 if [[ "$icon_name" != "AppIcon" || ! -f "$APP_PATH/Contents/Resources/AppIcon.icns" || ! -f "$APP_PATH/Contents/Resources/Assets.car" ]]; then

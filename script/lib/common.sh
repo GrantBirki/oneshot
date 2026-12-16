@@ -55,14 +55,14 @@ require_pinned_tool() {
 
 require_full_xcode() {
   require_macos error "This command requires macOS."
-  require_tool xcode-select "xcode-select not found. Install Xcode 26."
-  require_tool xcodebuild "xcodebuild not found. Install Xcode 26."
-  require_tool xcrun "xcrun not found. Install Xcode 26."
+  require_tool xcode-select "xcode-select not found. Install Xcode 27."
+  require_tool xcodebuild "xcodebuild not found. Install Xcode 27."
+  require_tool xcrun "xcrun not found. Install Xcode 27."
 
   local developer_dir
   developer_dir="$(xcode-select -p 2>/dev/null || true)"
   if [[ -z "$developer_dir" || "$developer_dir" == *"CommandLineTools"* ]]; then
-    echo -e "${RED}Full Xcode 26 is required; Command Line Tools alone are not sufficient.${OFF}"
+    echo -e "${RED}Full Xcode 27 is required; Command Line Tools alone are not sufficient.${OFF}"
     echo "Select it with: sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer"
     exit 1
   fi
@@ -76,8 +76,8 @@ require_full_xcode() {
 
   local xcode_version
   xcode_version="$(awk '/^Xcode / {print $2; exit}' <<< "$xcode_output")"
-  if [[ "$xcode_version" != 26.* ]]; then
-    echo -e "${RED}Xcode 26.x is required; selected version is ${xcode_version:-unknown}.${OFF}"
+  if [[ "$xcode_version" != 27.* ]]; then
+    echo -e "${RED}Xcode 27.x is required; selected version is ${xcode_version:-unknown}.${OFF}"
     exit 1
   fi
 
@@ -92,8 +92,8 @@ require_full_xcode() {
     exit 1
   fi
   sdk_version="$sdk_output"
-  if [[ "$sdk_version" != 26.* ]]; then
-    echo -e "${RED}The macOS 26 SDK is required; selected SDK is ${sdk_version:-unknown}.${OFF}"
+  if [[ "$sdk_version" != 27.* ]]; then
+    echo -e "${RED}The macOS 27 SDK is required; selected SDK is ${sdk_version:-unknown}.${OFF}"
     exit 1
   fi
 }

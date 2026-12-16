@@ -10,6 +10,7 @@ final class HotkeyRegistrationTests: XCTestCase {
             scrolling: nil,
             window: duplicate,
             fullScreen: nil,
+            audio: nil,
         )
 
         XCTAssertEqual(

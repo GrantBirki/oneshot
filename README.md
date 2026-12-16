@@ -5,7 +5,7 @@
 [![lint](https://github.com/GrantBirki/oneshot/actions/workflows/lint.yml/badge.svg)](https://github.com/GrantBirki/oneshot/actions/workflows/lint.yml)
 [![release](https://github.com/GrantBirki/oneshot/actions/workflows/release.yml/badge.svg)](https://github.com/GrantBirki/oneshot/actions/workflows/release.yml)
 
-Open source screenshot utility for macOS with QoL improvements over the native Apple screenshot utility.
+Open source macOS utility for taking screenshots and recording system audio.
 
 Requires macOS Tahoe 26 or later on Apple silicon.
 
@@ -22,6 +22,7 @@ Requires macOS Tahoe 26 or later on Apple silicon.
 
 - Selection, window, and full-screen capture.
 - Scrolling screenshots.
+- [Capture Audio](docs/usage.md#capture-audio) lets you record what's playing on your Mac, trim the waveform, and save or drag out a lossless WAV.
 - Floating preview with save/discard actions and drag-and-drop.
 - Optional clipboard copy + configurable save location and filename prefix.
 - Customizable hotkeys.

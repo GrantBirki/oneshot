@@ -67,7 +67,7 @@ struct SavedScreenshot: Sendable {
 }
 
 func makeStagingFile(in directory: Int32) throws -> FileHandle {
-    let descriptor = openat(directory, "image", O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+    let descriptor = openat(directory, "image", O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw POSIXError.current }
     return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
 }

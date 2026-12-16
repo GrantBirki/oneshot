@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let appController else { return .terminateNow }
         guard !terminationInProgress else { return .terminateLater }
 
+        guard appController.confirmAudioTermination() else { return .terminateCancel }
+
         if previousTerminationFailed, appController.hasPendingTerminationWork {
             let alert = NSAlert()
             alert.messageText = "Quit and discard the unsaved screenshot?"

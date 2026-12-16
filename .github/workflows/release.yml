@@ -20,7 +20,7 @@ jobs:
     if: github.repository == 'GrantBirki/oneshot' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
     permissions:
       contents: read
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}
@@ -108,7 +108,7 @@ jobs:
     needs: build
     environment: release
     permissions: {}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}

@@ -18,6 +18,8 @@ OneShot needs Screen Recording permission to capture screenshots:
 - System Settings → Privacy & Security → Screen Recording (or Screen & System Audio Recording)
 - Toggle OneShot on, then quit and relaunch the app
 
+The first time you press Record, macOS may ask for system audio recording access. You can review this under System Settings → Privacy & Security → Screen & System Audio Recording. OneShot doesn't need microphone access.
+
 ## Capture Modes
 
 Use the menu bar icon (camera) or hotkeys to capture:
@@ -26,6 +28,7 @@ Use the menu bar icon (camera) or hotkeys to capture:
 - Window: point to a window and click or press Return to capture it. Press Esc to cancel. If a floating panel covers the pointer or the highlighted window changes before you confirm, OneShot cancels the capture. Try again over an uncovered part of the window.
 - Full screen: capture all screens
 - Scrolling: select an area contained by one display, start near the top of the content, then scroll downward. Use the floating Stop control, the menu item, or the configured scrolling hotkey to finish.
+- [Capture Audio](#capture-audio) opens the recorder. Recording starts when you press the red button.
 
 Default hotkeys: none. Set them in Settings > Hotkeys.
 
@@ -35,7 +38,21 @@ Selection overlay:
 
 Scrolling capture is intentionally downward-only. Reverse movement is ignored instead of removing previously captured content. If capture reaches its pixel or memory safety limit, or repeated frame capture fails, OneShot returns the best valid partial screenshot and explains why it stopped.
 
-## Preview Tile
+## Capture Audio
+
+1. Choose **Capture Audio** from the OneShot menu or use the shortcut you set in Settings → Hotkeys → Audio. Using either again brings the same panel forward.
+2. Press the red **Record** button. OneShot captures sound playing through your Mac's current output, including notifications routed there. It excludes OneShot's own sounds.
+3. Use **Pause** and **Resume** to skip part of the recording. Press **Stop** to review the clip.
+4. Drag the yellow handles to select what to keep. Click the waveform to seek. Play and Pause work within the selection. Stop returns to the start of the selection.
+5. Click the checkmark to save the selection, or drag the waveform into Finder or an app that accepts file drops. Dragging exports a copy and leaves the panel open. Trash discards the temporary recording and leaves exported copies alone.
+
+For a closer look, hold a handle still for a moment. The waveform zooms in around that point and the timer shows its position to the millisecond. Release to see the whole clip again.
+
+You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
+
+OneShot saves a 32-bit float WAV at the sample rate and channel count Core Audio delivers for the primary output stream. Trimming copies the selected samples without adjusting the volume or resampling. If you switch outputs or change the sample rate, recording stops so you can review any audio captured up to that point.
+
+## Screenshot Preview
 
 When enabled, a floating preview appears after capture:
 
@@ -51,7 +68,7 @@ If Auto-dismiss is enabled, the preview waits for the Save delay timer, then fol
 the chosen timeout behavior (save or discard). If Auto-dismiss is disabled, the preview
 stays until you act; if you do nothing, the file still saves after the delay.
 
-## Output Behavior
+## Screenshot Output
 
 - Clipboard copy is optional; toggle it in Settings > Output. When enabled, copies happen immediately and remain on the clipboard even if you later discard the preview or delete its saved file.
 - Saved files are PNGs.

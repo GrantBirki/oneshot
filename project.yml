@@ -32,6 +32,7 @@ targets:
         LSUIElement: true
         NSHighResolutionCapable: true
         NSScreenCaptureUsageDescription: OneShot needs screen recording access to capture screenshots.
+        NSAudioCaptureUsageDescription: OneShot records the sound playing through your Mac's current output when you press Record.
     settings:
       base:
         APP_DISPLAY_NAME: OneShot

@@ -22,7 +22,7 @@ The settings window is organized into General, Capture, Output, Preview, Hotkeys
 
 - `Filename prefix` (default: `screenshot`): Prefix used when naming saved screenshots. Invalid filename characters are stripped, empty results fall back to `screenshot`, and long Unicode prefixes are shortened at a valid character boundary so the complete filename stays within the filesystem limit. Settings shows an example of the effective filename.
 - `Copy to clipboard automatically` (default: on): Copy captures to the clipboard immediately. The copy remains if you later discard the preview or delete its saved file. Clipboard-only output always copies, so this toggle is disabled in that mode.
-- `Save location` (default: `Downloads`): Choose where screenshots are saved (`Downloads`, `Desktop`, `Documents`, or `Custom`).
+- `Save location` (default: `Downloads`) sets the folder for screenshots and audio clips. Choose `Downloads`, `Desktop`, `Documents`, or `Custom`.
 - `Custom folder` chooses a writable folder when `Save location` is set to `Custom`. OneShot expands `~` to your home folder and preserves spaces at the end of folder names. If you set a custom folder in an older version, confirm it once with `Choose…` or press Return in the folder field.
 - If the folder moves or another folder takes its place, OneShot keeps the screenshot in the preview. Restore the original folder and click Retry, or use Save As for this screenshot. Choose a new folder in Settings for future screenshots.
 - `Default output` (previews disabled) (default: `Save to disk`): Choose whether screenshots save to disk or only copy to the clipboard.
@@ -31,9 +31,14 @@ Notes:
 
 - Clipboard copies preserve the screenshot's full pixel resolution and display size in both PNG and TIFF formats, including Retina captures.
 - When `Copy to clipboard automatically` is off, only the `Default output` option `Copy to clipboard` will place images on the clipboard.
-- When `Default output` is `Copy to clipboard`, nothing is saved to disk and the save location/filename prefix are ignored.
-- When floating previews are disabled and clipboard-only output is selected, disk naming and location controls are disabled because they cannot affect the result.
+- When `Default output` is `Copy to clipboard`, OneShot skips saving screenshots to disk and disables the screenshot filename prefix. You can still choose a save location for audio clips.
 - If a generated filename already exists, OneShot keeps the timestamped name and appends a numbered suffix such as `-2` or `-3` instead of overwriting the existing file.
+
+## Capture Audio
+
+The checkmark saves the selected audio as `audio_<timestamp>.wav` in your save location. If saving fails, the panel keeps your selection and offers Retry and Save As.
+
+The [audio panel](usage.md#capture-audio) stays open until you save or discard the clip. Screenshot naming, clipboard, and preview settings don't apply to audio.
 
 ## Sound
 
@@ -63,6 +68,7 @@ When previews are disabled, screenshots follow the `Default output` setting and 
 - `Scrolling`: Hotkey for scrolling capture (default: none).
 - `Full screen`: Hotkey for full screen capture (default: none).
 - `Window`: Hotkey for window capture (no default).
+- `Audio` opens the floating recorder or brings it forward. The shortcut is unassigned by default. Press the red Record button to start.
 
 Notes:
 

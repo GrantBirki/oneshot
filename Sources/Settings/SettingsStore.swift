@@ -150,6 +150,16 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    @Published var hotkeyAudio: Hotkey? {
+        didSet {
+            persistHotkey(
+                hotkeyAudio,
+                keyCodeKey: Keys.hotkeyAudioKeyCode,
+                modifiersKey: Keys.hotkeyAudioModifiers,
+            )
+        }
+    }
+
     @Published private(set) var hotkeyRegistrationStatuses: [HotkeyAction: HotkeyRegistrationStatus] = [:]
     @Published private(set) var hotkeyAssignmentErrors: [HotkeyAction: HotkeyAssignmentResult] = [:]
     @Published private(set) var launchAtLoginStatus: LaunchAtLoginStatus = .unknown
@@ -174,6 +184,7 @@ final class SettingsStore: ObservableObject {
             scrolling: hotkeyScrolling,
             window: hotkeyWindow,
             fullScreen: hotkeyFullScreen,
+            audio: hotkeyAudio,
         )
     }
 
@@ -184,12 +195,15 @@ final class SettingsStore: ObservableObject {
             $hotkeyWindow,
             $hotkeyFullScreen,
         )
-        .map { selection, scrolling, window, fullScreen in
-            HotkeyConfiguration(
+        .combineLatest($hotkeyAudio)
+        .map { shortcuts, audio in
+            let (selection, scrolling, window, fullScreen) = shortcuts
+            return HotkeyConfiguration(
                 selection: selection,
                 scrolling: scrolling,
                 window: window,
                 fullScreen: fullScreen,
+                audio: audio,
             )
         }
         .removeDuplicates()
@@ -255,6 +269,11 @@ final class SettingsStore: ObservableObject {
             modifiersKey: Keys.hotkeyScrollingModifiers,
             legacyKey: nil,
         )
+        hotkeyAudio = loadHotkey(
+            keyCodeKey: Keys.hotkeyAudioKeyCode,
+            modifiersKey: Keys.hotkeyAudioModifiers,
+            legacyKey: nil,
+        )
     }
 
     @discardableResult
@@ -277,6 +296,8 @@ final class SettingsStore: ObservableObject {
             hotkeyWindow = hotkey
         case .fullScreen:
             hotkeyFullScreen = hotkey
+        case .audio:
+            hotkeyAudio = hotkey
         }
         return .accepted
     }

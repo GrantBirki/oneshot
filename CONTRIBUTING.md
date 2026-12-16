@@ -4,7 +4,7 @@ Thanks for helping improve OneShot! This project uses the `script/` tools for al
 
 ## Setup
 
-Install full Xcode 26 and select it with `xcode-select`. Command Line Tools alone are not sufficient.
+Install full Xcode 27 and select it with `xcode-select`. Command Line Tools alone are not sufficient.
 
 ```bash
 script/bootstrap

@@ -47,6 +47,7 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertNil(settings.hotkeyFullScreen)
         XCTAssertNil(settings.hotkeyWindow)
         XCTAssertNil(settings.hotkeyScrolling)
+        XCTAssertNil(settings.hotkeyAudio)
     }
 
     func testValuesPersistToDefaults() {
@@ -100,6 +101,21 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(settings.hotkeyFullScreen, HotkeyParser.parse("ctrl+shift+z"))
         XCTAssertEqual(settings.hotkeyWindow, HotkeyParser.parse("ctrl+w"))
         XCTAssertEqual(settings.hotkeyScrolling, HotkeyParser.parse("ctrl+shift+s"))
+    }
+
+    func testAudioShortcutUpdatesImmediatelyAndCanBeCleared() throws {
+        let settings = SettingsStore(defaults: defaults)
+        let audioKey = try XCTUnwrap(HotkeyParser.parse("ctrl+shift+a"))
+        var published: [Hotkey?] = []
+        let subscription = settings.hotkeyConfigurationPublisher.sink { published.append($0[.audio]) }
+        defer { subscription.cancel() }
+
+        XCTAssertEqual(settings.setHotkey(audioKey, for: .audio), .accepted)
+        XCTAssertEqual(settings.setHotkey(audioKey, for: .selection), .duplicate(.audio))
+        XCTAssertEqual(SettingsStore(defaults: defaults).hotkeyAudio, audioKey)
+        XCTAssertEqual(settings.setHotkey(nil, for: .audio), .accepted)
+        XCTAssertNil(SettingsStore(defaults: defaults).hotkeyAudio)
+        XCTAssertEqual(published, [nil, audioKey, nil])
     }
 
     func testPreviewTimeoutUsesSaveDelay() {

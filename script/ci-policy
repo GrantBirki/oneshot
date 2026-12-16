@@ -181,7 +181,7 @@ signing_step=$(step_block "sign + notarize" "$sign_job") || fail "sign job is mi
 
 require "    needs: build" "$sign_job" "sign must depend on build"
 require "    environment: release" "$sign_job" "sign must use the release environment"
-require "    runs-on: macos-26" "$sign_job" "sign must use the pinned hosted macOS runner"
+require "    runs-on: xcode-27" "$sign_job" "sign must use the pinned hosted macOS runner"
 require "    permissions: {}" "$sign_job" "sign must not receive a GitHub token"
 require "    needs: [build, sign]" "$attest_job" "attest must depend on build and sign"
 require "    needs: [build, sign, attest]" "$verify_job" "verify must depend on all prior jobs"

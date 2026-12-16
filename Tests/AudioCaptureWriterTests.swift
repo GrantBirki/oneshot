@@ -1,0 +1,107 @@
+import AVFAudio
+@testable import OneShot
+import XCTest
+
+final class AudioCaptureWriterTests: XCTestCase {
+    func testRecordingPreservesSamplesAndOmitsPausedTime() throws {
+        for rate in [44100.0, 48000, 96000] {
+            for interleaved in [true, false] {
+                let recording = try AudioRecordingFile()
+                let buffer = try stereoBuffer(rate: rate, interleaved: interleaved)
+                let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+                writer.append(buffer.audioBufferList, at: timestamp(0))
+                writer.append(buffer.audioBufferList, at: timestamp(2))
+                XCTAssertEqual(writer.takePeak(), 1.5)
+                XCTAssertEqual(writer.takePeak(), 0)
+                writer.resetClock()
+                writer.append(buffer.audioBufferList, at: timestamp(rate))
+                XCTAssertEqual(writer.elapsed, 6 / rate)
+                try writer.finish()
+
+                let file = try AVAudioFile(
+                    forReading: recording.url, commonFormat: .pcmFormatFloat32, interleaved: true,
+                )
+                XCTAssertEqual(file.fileFormat.sampleRate, rate)
+                XCTAssertEqual(file.fileFormat.commonFormat, .pcmFormatFloat32)
+                XCTAssertEqual(file.fileFormat.channelCount, 2)
+                XCTAssertEqual(file.length, 6)
+                let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 6))
+                try file.read(into: output)
+                let samples = try XCTUnwrap(output.floatChannelData?[0])
+                let expected: [Float] = [1e-10, 1.222, -0.33333, -1.5]
+                let actual = UnsafeBufferPointer(start: samples, count: Int(output.frameLength) * 2)
+                XCTAssertEqual(actual.map(\.bitPattern), (expected + expected + expected).map(\.bitPattern))
+            }
+        }
+    }
+
+    func testTimestampGapAndOutputChangeKeepOnlyTheValidPrefix() throws {
+        for changed in [false, true] {
+            let recording = try AudioRecordingFile()
+            let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+            let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+            writer.append(buffer.audioBufferList, at: timestamp(0))
+            if changed {
+                writer.outputChanged()
+            }
+            writer.append(buffer.audioBufferList, at: timestamp(100))
+            writer.append(buffer.audioBufferList, at: timestamp(102))
+            XCTAssertEqual(writer.failure, changed ? .outputChanged : .discontinuity)
+            XCTAssertThrowsError(try writer.finish())
+            XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 2)
+        }
+    }
+
+    func testChangedChannelCountDoesNotAppendCorruptedFrames() throws {
+        let recording = try AudioRecordingFile()
+        let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+        let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+        writer.append(buffer.audioBufferList, at: timestamp(0))
+        var changed = buffer.audioBufferList.pointee
+        changed.mBuffers.mNumberChannels = 1
+        writer.append(&changed, at: timestamp(2))
+        XCTAssertEqual(writer.failure, .discontinuity)
+        XCTAssertThrowsError(try writer.finish())
+        XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 2)
+    }
+
+    func testUnsupportedInputAndFileCreationFailure() throws {
+        let recording = try AudioRecordingFile()
+        let integerFormat = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 2, interleaved: true,
+        ))
+        let integer = integerFormat.streamDescription.pointee
+        XCTAssertThrowsError(try AudioCaptureWriter(url: recording.url, format: integer)) {
+            XCTAssertEqual($0 as? AudioRecordingError, .unsupportedFormat)
+        }
+        let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+        let missing = recording.url.appendingPathComponent("missing.caf")
+        XCTAssertThrowsError(try AudioCaptureWriter(url: missing, format: buffer.format.streamDescription.pointee)) {
+            XCTAssertEqual($0 as? AudioRecordingError, .writeFailed)
+        }
+    }
+
+    private func stereoBuffer(rate: Double, interleaved: Bool) throws -> AVAudioPCMBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: rate,
+            channels: 2,
+            interleaved: interleaved,
+        ))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2))
+        buffer.frameLength = 2
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        channels[0][0] = 1e-10
+        channels[0][buffer.stride] = -0.33333
+        channels[1][0] = 1.222
+        channels[1][buffer.stride] = -1.5
+        return buffer
+    }
+
+    private func timestamp(_ sample: Double) -> AudioTimeStamp {
+        var time = AudioTimeStamp()
+        time.mSampleTime = sample
+        time.mFlags = .sampleTimeValid
+        return time
+    }
+}

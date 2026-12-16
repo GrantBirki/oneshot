@@ -25,6 +25,8 @@ enum SettingsStoreKeys {
     static let hotkeyFullScreenModifiers = "settings.hotkeyFullScreen.modifiers"
     static let hotkeyWindowKeyCode = "settings.hotkeyWindow.keyCode"
     static let hotkeyWindowModifiers = "settings.hotkeyWindow.modifiers"
+    static let hotkeyAudioKeyCode = "settings.hotkeyAudio.keyCode"
+    static let hotkeyAudioModifiers = "settings.hotkeyAudio.modifiers"
     static let hotkeyScrollingKeyCode = "settings.hotkeyScrolling.keyCode"
     static let hotkeyScrollingModifiers = "settings.hotkeyScrolling.modifiers"
 }

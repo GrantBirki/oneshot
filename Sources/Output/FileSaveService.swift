@@ -12,16 +12,26 @@ enum FileSaveService {
     }
 
     static func save(pngData: Data, to directory: SaveDirectory, filename: String) throws -> SavedScreenshot {
+        try publish(to: directory, filename: filename) { try $0.write(contentsOf: pngData) }
+    }
+
+    static func publish(
+        to directory: SaveDirectory,
+        filename: String,
+        replaceExisting: Bool = false,
+        write: (FileHandle) throws -> Void,
+    ) throws -> SavedScreenshot {
         let parent = try directory.openForWriting()
         return try withPrivateStagingDirectory(in: parent) { staging in
             let file = try makeStagingFile(in: staging)
             defer { unlinkat(staging, "image", 0) }
-            try file.write(contentsOf: pngData)
+            try write(file)
+            let flags = replaceExisting ? 0 : UInt32(RENAME_EXCL)
             let name = try uniqueName(for: filename) { candidate in
-                if renameatx_np(staging, "image", parent.fileDescriptor, candidate, UInt32(RENAME_EXCL)) == 0 {
+                if renameatx_np(staging, "image", parent.fileDescriptor, candidate, flags) == 0 {
                     return true
                 }
-                guard errno == EEXIST else { throw POSIXError.current }
+                guard !replaceExisting, errno == EEXIST else { throw POSIXError.current }
                 return false
             }
             let url = directory.url.appendingPathComponent(name)

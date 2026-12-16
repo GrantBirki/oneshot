@@ -26,6 +26,8 @@
 	<string>$(GIT_SHA)</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>OneShot records the sound playing through your Mac's current output when you press Record.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSScreenCaptureUsageDescription</key>
