@@ -23,6 +23,8 @@ This downloads checksum-pinned versions of XcodeGen, SwiftLint, and SwiftFormat 
 
 If you change `project.yml`, run `script/update` to regenerate the Xcode project.
 
+OneShot Dev has a red menu bar icon. Launching a new Debug build asks older dev copies to quit and leaves the regular app running. If you cancel a quit prompt or an older copy stays open for 10 seconds, the new build exits. Save any pending captures and launch it again.
+
 ## Release Flow
 
 Versioning is driven by the `VERSION` file. Bump it manually (X.Y.Z) in a commit to `main`.

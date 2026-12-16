@@ -8,7 +8,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_: Notification) {
         AppLog.app.info("OneShot did finish launching")
-        appController = AppController(launchContext: .current())
+        let context = LaunchContext.current()
+        #if DEBUG
+            if Bundle.main.bundleIdentifier == DevLaunch.bundleID,
+               ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+               NSClassFromString("XCTestCase") == nil
+            {
+                let copies = NSRunningApplication.runningApplications(withBundleIdentifier: DevLaunch.bundleID)
+                Task {
+                    guard await DevLaunch.replaceOtherCopies(current: .current, running: copies) else {
+                        AppLog.app.info("Another OneShot Dev instance is staying open")
+                        NSApp.terminate(nil)
+                        return
+                    }
+                    start(context)
+                }
+                return
+            }
+        #endif
+        start(context)
+    }
+
+    private func start(_ context: LaunchContext) {
+        appController = AppController(launchContext: context)
         appController?.start()
     }
 
