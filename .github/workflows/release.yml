@@ -20,7 +20,7 @@ jobs:
     if: github.repository == 'GrantBirki/oneshot' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.workflow_sha == github.sha
     permissions:
       contents: read
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}
@@ -108,7 +108,7 @@ jobs:
     needs: build
     environment: release
     permissions: {}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     outputs:
       artifact-id: ${{ steps.upload-artifact.outputs.artifact-id }}
@@ -176,7 +176,7 @@ jobs:
             echo "Unable to read application entitlements."
             exit 1
           fi
-          if [[ -s "$entitlements_path" ]] && [[ "$(plutil -convert json -o - "$entitlements_path" 2>/dev/null)" != "{}" ]]; then
+          if [[ "$(plutil -convert json -o - "$entitlements_path" 2>/dev/null)" != '{"com.apple.security.device.audio-input":true}' ]]; then
             echo "Release application contains unexpected entitlements."
             exit 1
           fi
@@ -238,6 +238,7 @@ jobs:
           fi
 
           app_path="$RUNNER_TEMP/oneshot-sign/OneShot.app"
+          entitlements_path="$RUNNER_TEMP/oneshot-sign/entitlements.plist"
           certificate_path="$RUNNER_TEMP/developer-id.p12"
           notary_key_path="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
           keychain_path="$RUNNER_TEMP/oneshot-signing.keychain-db"
@@ -302,6 +303,7 @@ jobs:
           codesign \
             --force \
             --options runtime \
+            --entitlements "$entitlements_path" \
             --timestamp \
             --keychain "$keychain_path" \
             --sign "$identity_hash" \
@@ -331,7 +333,7 @@ jobs:
             echo "Unable to read signed application entitlements."
             exit 1
           fi
-          if [[ -s "$signed_entitlements_path" ]] && [[ "$(plutil -convert json -o - "$signed_entitlements_path" 2>/dev/null)" != "{}" ]]; then
+          if [[ "$(plutil -convert json -o - "$signed_entitlements_path" 2>/dev/null)" != '{"com.apple.security.device.audio-input":true}' ]]; then
             echo "Signed application contains unexpected entitlements."
             exit 1
           fi

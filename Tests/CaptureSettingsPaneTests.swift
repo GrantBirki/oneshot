@@ -37,14 +37,21 @@ final class CaptureSettingsPaneTests: XCTestCase {
         }
     }
 
-    func testRoundedVolumeClampsAndRoundsToPercentSteps() throws {
+    func testSlidersClampAndRoundToWholePercentages() throws {
         try withSettings { settings in
             let pane = CaptureSettingsPane(settings: settings)
+            let volume = pane.percentageBinding(\.shutterSoundVolume)
+            let transparency = pane.percentageBinding(\.audioPanelTransparency)
 
-            XCTAssertEqual(pane.roundedVolume(-0.2), 0)
-            XCTAssertEqual(pane.roundedVolume(1.4), 1)
-            XCTAssertEqual(pane.roundedVolume(0.554), 0.55)
-            XCTAssertEqual(pane.roundedVolume(0.556), 0.56)
+            volume.wrappedValue = -0.2
+            transparency.wrappedValue = 1.4
+            XCTAssertEqual(volume.wrappedValue, 0)
+            XCTAssertEqual(transparency.wrappedValue, 1)
+
+            volume.wrappedValue = 0.554
+            transparency.wrappedValue = 0.556
+            XCTAssertEqual(settings.shutterSoundVolume, 0.55)
+            XCTAssertEqual(settings.audioPanelTransparency, 0.56)
         }
     }
 

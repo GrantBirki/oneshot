@@ -121,11 +121,20 @@ final class PreviewPanel: NSPanel {
         minSize = frame.size
         maxSize = frame.size
 
-        let targetFrame = NSRect(origin: origin, size: frame.size)
+        let targetFrame = avoidingAudioPanel(NSRect(origin: origin, size: frame.size), in: safeFrame)
         setFrame(targetFrame, display: false)
         orderFrontRegardless()
         setFrame(targetFrame, display: false)
         startKeyMonitor()
+    }
+
+    private func avoidingAudioPanel(_ target: NSRect, in safeFrame: NSRect) -> NSRect {
+        guard let audio = NSApp.windows.first(where: { $0 is AudioPanel && $0.isVisible }),
+              target.intersects(audio.frame)
+        else { return target }
+        var frame = target
+        frame.origin.y = min(safeFrame.maxY - target.height, audio.frame.maxY + Layout.padding)
+        return frame
     }
 
     override func close() {

@@ -18,6 +18,8 @@ OneShot needs Screen Recording permission to capture screenshots:
 - System Settings → Privacy & Security → Screen Recording (or Screen & System Audio Recording)
 - Toggle OneShot on, then quit and relaunch the app
 
+macOS may ask for permission when you press Record. For system audio, check System Settings → Privacy & Security → Screen & System Audio Recording. For microphone access, check Privacy & Security → Microphone. OneShot only requests microphone access when you record with a mic.
+
 ## Capture Modes
 
 Use the menu bar icon (camera) or hotkeys to capture:
@@ -26,6 +28,7 @@ Use the menu bar icon (camera) or hotkeys to capture:
 - Window: point to a window and click or press Return to capture it. Press Esc to cancel. If a floating panel covers the pointer or the highlighted window changes before you confirm, OneShot cancels the capture. Try again over an uncovered part of the window.
 - Full screen: capture all screens
 - Scrolling: select an area contained by one display, start near the top of the content, then scroll downward. Use the floating Stop control, the menu item, or the configured scrolling hotkey to finish.
+- [Capture Audio](#capture-audio) opens the recorder. Recording starts when you press the red button.
 
 Default hotkeys: none. Set them in Settings > Hotkeys.
 
@@ -35,7 +38,25 @@ Selection overlay:
 
 Scrolling capture is intentionally downward-only. Reverse movement is ignored instead of removing previously captured content. If capture reaches its pixel or memory safety limit, or repeated frame capture fails, OneShot returns the best valid partial screenshot and explains why it stopped.
 
-## Preview Tile
+## Capture Audio
+
+1. Choose **Capture Audio** from the OneShot menu or use the shortcut you set in Settings → Hotkeys → Audio. Using either again brings the same panel forward.
+2. Choose **System Audio**, **Microphone**, or **System + Mic**. OneShot starts with **System Audio** and remembers your last choice. Open the menu again to pick a specific mic for this take or keep **System Default**.
+3. Press the red **Record** button. Use the button beside it to **Pause** or **Resume** the same take. Press the red button again, now marked with a white square, to stop and review the recording.
+4. Drag either yellow handle to trim. **Play** previews the selection and changes to **Pause** during playback. Drag inside the selection to scrub. If the clip was playing, playback resumes when you let go inside the selection. Trimming or reaching the end returns you to the start of the selection.
+5. Click the checkmark to save the selection as a WAV in your save location, or click Trash to discard the recording.
+
+Space pauses or resumes recording or playback while the panel has focus. If you use keyboard navigation to focus a button, Space activates that button.
+
+For precise cuts, hold still on a handle or the waveform. The view zooms in 5× around the pointer and the timer shows milliseconds. Release to see the whole clip again. You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
+
+System audio includes notifications routed to your current output and excludes OneShot's own sounds. On audio interfaces with multiple output streams, OneShot records only the first stream. When recording both sources, use headphones to keep the mic from picking up your speakers.
+
+OneShot saves a 32-bit float WAV. A single source keeps the sample rate, channels and levels delivered by Core Audio. **System + Mic** syncs the microphone to the system audio and mixes both at half gain into one file. Use a mono mic or one with the same channel count as your output. Trimming copies the selected samples without resampling.
+
+If the active device or audio format changes during a recording, OneShot stops and lets you review the audio it captured.
+
+## Screenshot Preview
 
 When enabled, a floating preview appears after capture:
 
@@ -51,7 +72,7 @@ If Auto-dismiss is enabled, the preview waits for the Save delay timer, then fol
 the chosen timeout behavior (save or discard). If Auto-dismiss is disabled, the preview
 stays until you act; if you do nothing, the file still saves after the delay.
 
-## Output Behavior
+## Screenshot Output
 
 - Clipboard copy is optional; toggle it in Settings > Output. When enabled, copies happen immediately and remain on the clipboard even if you later discard the preview or delete its saved file.
 - Saved files are PNGs.

@@ -32,7 +32,12 @@ enum ScreenCaptureService {
         let displaysByID = scDisplaysByID(in: content)
         guard !displaysByID.isEmpty else { return nil }
 
-        let excludedWindows = scWindows(for: excludingWindowIDs, in: content)
+        let audioWindows = await MainActor.run {
+            NSApp.windows.compactMap { window in
+                window is AudioPanel ? CGWindowID(exactly: window.windowNumber) : nil
+            }
+        }
+        let excludedWindows = scWindows(for: excludingWindowIDs.union(audioWindows), in: content)
 
         var pieces: [CapturedPiece] = []
 

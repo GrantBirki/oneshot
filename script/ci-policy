@@ -181,7 +181,7 @@ signing_step=$(step_block "sign + notarize" "$sign_job") || fail "sign job is mi
 
 require "    needs: build" "$sign_job" "sign must depend on build"
 require "    environment: release" "$sign_job" "sign must use the release environment"
-require "    runs-on: macos-26" "$sign_job" "sign must use the pinned hosted macOS runner"
+require "    runs-on: xcode-27" "$sign_job" "sign must use the pinned hosted macOS runner"
 require "    permissions: {}" "$sign_job" "sign must not receive a GitHub token"
 require "    needs: [build, sign]" "$attest_job" "attest must depend on build and sign"
 require "    needs: [build, sign, attest]" "$verify_job" "verify must depend on all prior jobs"
@@ -208,13 +208,11 @@ for control in \
   require "$control" "$sign_job" "sign job is missing: $control"
 done
 
-calendar_entitlement="com.apple.security.personal-information.calendars"
-if grep -Fq "$calendar_entitlement" "$PROJECT_CONFIG"; then
-  require "$calendar_entitlement" "$verify_package_text" "package verification must require Calendar access"
-  require "$calendar_entitlement" "$sign_job" "sign must preserve Calendar access"
-else
-  forbid '--entitlements "$entitlements_path"' "$signing_step" "an entitlement-free app must not sign with an entitlement file"
-fi
+audio_entitlement="com.apple.security.device.audio-input"
+require "$audio_entitlement: true" "$project_text" "OneShot must declare audio input access"
+require "$audio_entitlement" "$verify_package_text" "package verification must require audio input access"
+require "$audio_entitlement" "$sign_job" "sign must check audio input access"
+require '--entitlements "$entitlements_path"' "$signing_step" "sign must preserve the verified entitlements"
 
 for reference in \
   'APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}' \

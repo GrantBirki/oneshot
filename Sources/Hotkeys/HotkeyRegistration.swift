@@ -6,6 +6,7 @@ enum HotkeyAction: String, CaseIterable, Hashable {
     case scrolling
     case window
     case fullScreen
+    case audio
 
     var title: String {
         switch self {
@@ -17,6 +18,8 @@ enum HotkeyAction: String, CaseIterable, Hashable {
             "Window"
         case .fullScreen:
             "Full screen"
+        case .audio:
+            "Audio"
         }
     }
 
@@ -26,6 +29,7 @@ enum HotkeyAction: String, CaseIterable, Hashable {
         case .scrolling: 2
         case .window: 3
         case .fullScreen: 4
+        case .audio: 5
         }
     }
 }
@@ -35,6 +39,7 @@ struct HotkeyConfiguration: Equatable {
     let scrolling: Hotkey?
     let window: Hotkey?
     let fullScreen: Hotkey?
+    let audio: Hotkey?
 
     subscript(action: HotkeyAction) -> Hotkey? {
         switch action {
@@ -42,6 +47,7 @@ struct HotkeyConfiguration: Equatable {
         case .scrolling: scrolling
         case .window: window
         case .fullScreen: fullScreen
+        case .audio: audio
         }
     }
 }
@@ -51,6 +57,7 @@ struct HotkeyHandlers {
     let scrolling: () -> Void
     let window: () -> Void
     let fullScreen: () -> Void
+    let audio: () -> Void
 
     subscript(action: HotkeyAction) -> () -> Void {
         switch action {
@@ -58,6 +65,7 @@ struct HotkeyHandlers {
         case .scrolling: scrolling
         case .window: window
         case .fullScreen: fullScreen
+        case .audio: audio
         }
     }
 }
@@ -102,5 +110,5 @@ extension HotkeyConfiguration {
 }
 
 extension HotkeyAction {
-    static let registrationOrder: [HotkeyAction] = [.selection, .scrolling, .window, .fullScreen]
+    static let registrationOrder = allCases
 }

@@ -21,6 +21,10 @@ targets:
       - Sources/Resources/sony_a7ii.wav
       - Sources/Resources/pop-pop_canon_ae-1.wav
       - Sources/Resources/Assets.xcassets
+    entitlements:
+      path: OneShot.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
     info:
       path: Info.plist
       properties:
@@ -32,6 +36,8 @@ targets:
         LSUIElement: true
         NSHighResolutionCapable: true
         NSScreenCaptureUsageDescription: OneShot needs screen recording access to capture screenshots.
+        NSMicrophoneUsageDescription: OneShot records your microphone only when you choose Microphone or System + Mic and press Record.
+        NSAudioCaptureUsageDescription: OneShot records the sound playing through your Mac's current output when you press Record.
     settings:
       base:
         APP_DISPLAY_NAME: OneShot

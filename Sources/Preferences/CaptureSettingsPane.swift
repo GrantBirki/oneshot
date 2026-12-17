@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CaptureSettingsPane: View {
     @ObservedObject var settings: SettingsStore
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State var selectionDimmingHexInput: String
     @FocusState var selectionDimmingHexFocused: Bool
     let playShutterSound: @MainActor (
@@ -85,7 +86,7 @@ struct CaptureSettingsPane: View {
                 .disabled(!settings.shutterSoundEnabled)
                 LabeledContent("Volume") {
                     HStack(spacing: 8) {
-                        Slider(value: shutterSoundVolumeBinding, in: 0 ... 1)
+                        Slider(value: percentageBinding(\.shutterSoundVolume), in: 0 ... 1)
                         Text("\(Int((settings.shutterSoundVolume * 100).rounded()))%")
                             .frame(width: 48, alignment: .trailing)
                         Button {
@@ -103,6 +104,24 @@ struct CaptureSettingsPane: View {
                 .disabled(!settings.shutterSoundEnabled)
                 .listRowSeparator(.hidden)
                 .help("Set the shutter sound volume.")
+            }
+
+            Section("Capture Audio") {
+                LabeledContent("Panel transparency") {
+                    HStack(spacing: 8) {
+                        Slider(value: percentageBinding(\.audioPanelTransparency), in: 0 ... 1)
+                            .accessibilityLabel("Audio panel transparency")
+                        Text(settings.audioPanelTransparency, format: .percent.precision(.fractionLength(0)))
+                            .monospacedDigit()
+                            .frame(width: 48, alignment: .trailing)
+                    }
+                }
+                .disabled(reduceTransparency)
+                .help("Move left for a solid background or right to see more through the glass.")
+                if reduceTransparency {
+                    Text("Reduce Transparency is on in macOS Accessibility settings.")
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .onChange(of: selectionDimmingHexFocused) { _, focused in
@@ -174,10 +193,11 @@ extension CaptureSettingsPane {
         )
     }
 
-    var shutterSoundVolumeBinding: Binding<Double> {
+    func percentageBinding(_ keyPath: ReferenceWritableKeyPath<SettingsStore, Double>) -> Binding<Double> {
+        // Round in the binding so macOS doesn't draw a tick for every percent.
         Binding(
-            get: { settings.shutterSoundVolume },
-            set: { settings.shutterSoundVolume = roundedVolume($0) },
+            get: { settings[keyPath: keyPath] },
+            set: { settings[keyPath: keyPath] = ($0 * 100).rounded() / 100 },
         )
     }
 
@@ -186,10 +206,5 @@ extension CaptureSettingsPane {
             get: { Color(nsColor: settings.selectionDimmingColor) },
             set: { settings.selectionDimmingColor = NSColor($0) },
         )
-    }
-
-    func roundedVolume(_ value: Double) -> Double {
-        let clamped = min(max(value, 0), 1)
-        return (clamped * 100).rounded() / 100
     }
 }

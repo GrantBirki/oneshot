@@ -8,7 +8,7 @@ private typealias LegacyKeys = SettingsStoreLegacyKeys
 final class SettingsStore: ObservableObject {
     static let defaultSaveDelaySeconds: Double = 7
     static let maximumSaveDelaySeconds: Double = 3600
-    static let defaultShutterSoundVolume: Double = 1
+    static let defaultAudioPanelTransparency: Double = 0.55
 
     @Published var autoLaunchEnabled: Bool {
         didSet { defaults.set(autoLaunchEnabled, forKey: Keys.autoLaunchEnabled) }
@@ -107,7 +107,15 @@ final class SettingsStore: ObservableObject {
     }
 
     @Published var shutterSoundVolume: Double {
-        didSet { persistShutterSoundVolume() }
+        didSet { persistFraction(\.shutterSoundVolume, key: Keys.shutterSoundVolume) }
+    }
+
+    @Published var audioSource: AudioSource {
+        didSet { defaults.set(audioSource.rawValue, forKey: Keys.audioSource) }
+    }
+
+    @Published var audioPanelTransparency: Double {
+        didSet { persistFraction(\.audioPanelTransparency, key: Keys.audioPanelTransparency) }
     }
 
     @Published var hotkeySelection: Hotkey? {
@@ -150,6 +158,16 @@ final class SettingsStore: ObservableObject {
         }
     }
 
+    @Published var hotkeyAudio: Hotkey? {
+        didSet {
+            persistHotkey(
+                hotkeyAudio,
+                keyCodeKey: Keys.hotkeyAudioKeyCode,
+                modifiersKey: Keys.hotkeyAudioModifiers,
+            )
+        }
+    }
+
     @Published private(set) var hotkeyRegistrationStatuses: [HotkeyAction: HotkeyRegistrationStatus] = [:]
     @Published private(set) var hotkeyAssignmentErrors: [HotkeyAction: HotkeyAssignmentResult] = [:]
     @Published private(set) var launchAtLoginStatus: LaunchAtLoginStatus = .unknown
@@ -174,6 +192,7 @@ final class SettingsStore: ObservableObject {
             scrolling: hotkeyScrolling,
             window: hotkeyWindow,
             fullScreen: hotkeyFullScreen,
+            audio: hotkeyAudio,
         )
     }
 
@@ -184,12 +203,15 @@ final class SettingsStore: ObservableObject {
             $hotkeyWindow,
             $hotkeyFullScreen,
         )
-        .map { selection, scrolling, window, fullScreen in
-            HotkeyConfiguration(
+        .combineLatest($hotkeyAudio)
+        .map { shortcuts, audio in
+            let (selection, scrolling, window, fullScreen) = shortcuts
+            return HotkeyConfiguration(
                 selection: selection,
                 scrolling: scrolling,
                 window: window,
                 fullScreen: fullScreen,
+                audio: audio,
             )
         }
         .removeDuplicates()
@@ -233,7 +255,9 @@ final class SettingsStore: ObservableObject {
         filenamePrefix = defaults.string(forKey: Keys.filenamePrefix) ?? "screenshot"
         shutterSoundEnabled = defaults.object(forKey: Keys.shutterSoundEnabled) as? Bool ?? true
         shutterSound = loadEnum(key: Keys.shutterSound, defaultValue: .shutter)
-        shutterSoundVolume = Self.loadShutterSoundVolume(from: defaults)
+        shutterSoundVolume = Self.loadFraction(from: defaults, key: Keys.shutterSoundVolume)
+        audioSource = loadEnum(key: Keys.audioSource, defaultValue: .system)
+        audioPanelTransparency = Self.loadFraction(from: defaults, key: Keys.audioPanelTransparency)
 
         hotkeySelection = loadHotkey(
             keyCodeKey: Keys.hotkeySelectionKeyCode,
@@ -253,6 +277,11 @@ final class SettingsStore: ObservableObject {
         hotkeyScrolling = loadHotkey(
             keyCodeKey: Keys.hotkeyScrollingKeyCode,
             modifiersKey: Keys.hotkeyScrollingModifiers,
+            legacyKey: nil,
+        )
+        hotkeyAudio = loadHotkey(
+            keyCodeKey: Keys.hotkeyAudioKeyCode,
+            modifiersKey: Keys.hotkeyAudioModifiers,
             legacyKey: nil,
         )
     }
@@ -277,6 +306,8 @@ final class SettingsStore: ObservableObject {
             hotkeyWindow = hotkey
         case .fullScreen:
             hotkeyFullScreen = hotkey
+        case .audio:
+            hotkeyAudio = hotkey
         }
         return .accepted
     }
@@ -367,11 +398,11 @@ private extension SettingsStore {
         return ColorHexCodec.normalized(dimmingColorRaw) ?? ColorHexCodec.defaultSelectionDimmingColorHex
     }
 
-    static func loadShutterSoundVolume(from defaults: UserDefaults) -> Double {
-        let value = defaults.object(forKey: Keys.shutterSoundVolume) as? Double ?? defaultShutterSoundVolume
-        let clamped = clampVolume(value)
-        if clamped != value {
-            defaults.set(clamped, forKey: Keys.shutterSoundVolume)
+    static func loadFraction(from defaults: UserDefaults, key: String) -> Double {
+        let value = defaults.object(forKey: key) as? Double
+        let clamped = clampFraction(value, key: key)
+        if let value, clamped != value {
+            defaults.set(clamped, forKey: key)
         }
         return clamped
     }
@@ -453,12 +484,13 @@ private extension SettingsStore {
         }
     }
 
-    func persistShutterSoundVolume() {
-        let clamped = Self.clampVolume(shutterSoundVolume)
-        if clamped != shutterSoundVolume {
-            shutterSoundVolume = clamped
+    func persistFraction(_ path: ReferenceWritableKeyPath<SettingsStore, Double>, key: String) {
+        let value = self[keyPath: path]
+        let clamped = Self.clampFraction(value, key: key)
+        if clamped != value {
+            self[keyPath: path] = clamped
         }
-        defaults.set(clamped, forKey: Keys.shutterSoundVolume)
+        defaults.set(clamped, forKey: key)
     }
 
     func persistSaveDelaySeconds() {
@@ -469,8 +501,10 @@ private extension SettingsStore {
         defaults.set(clamped, forKey: Keys.saveDelaySeconds)
     }
 
-    static func clampVolume(_ value: Double) -> Double {
-        guard value.isFinite else { return defaultShutterSoundVolume }
+    static func clampFraction(_ value: Double?, key: String) -> Double {
+        guard let value, value.isFinite else {
+            return key == Keys.audioPanelTransparency ? defaultAudioPanelTransparency : 1
+        }
         return min(max(value, 0), 1)
     }
 

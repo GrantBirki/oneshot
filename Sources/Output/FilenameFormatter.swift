@@ -3,7 +3,7 @@ import Foundation
 enum FilenameFormatter {
     static let maximumComponentBytes = 255
 
-    static func makeFilename(prefix: String, date: Date = Date()) -> String {
+    static func makeFilename(prefix: String, date: Date = Date(), fileExtension: String = "png") -> String {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -17,7 +17,7 @@ enum FilenameFormatter {
         let hours = absOffset / 3600
         let minutes = (absOffset % 3600) / 60
         let timeZoneOffset = String(format: "%02d_%02d", hours, minutes)
-        let suffix = "_\(timestamp)_\(sign)_\(timeZoneOffset).png"
+        let suffix = "_\(timestamp)_\(sign)_\(timeZoneOffset).\(fileExtension)"
 
         let sanitizedPrefix = sanitizePrefix(prefix)
         let availablePrefixBytes = max(maximumComponentBytes - suffix.utf8.count, 1)

@@ -16,6 +16,8 @@ final class AppController {
     private let settings: SettingsStore
     private let hotkeyManager: HotkeyManager
     private let captureManager: CaptureManager
+    private let audioController: AudioCaptureController
+    private let handlers: HotkeyHandlers
     private let menuBarController: MenuBarController
     private let settingsWindowController: SettingsWindowController
     private let launchAtLoginManager: LaunchAtLoginManager
@@ -27,36 +29,25 @@ final class AppController {
         settings = SettingsStore()
         hotkeyManager = HotkeyManager()
         captureManager = CaptureManager(settings: settings)
+        audioController = AudioCaptureController(settings: settings)
         settingsWindowController = SettingsWindowController(settings: settings)
         launchAtLoginManager = LaunchAtLoginManager()
 
+        handlers = HotkeyHandlers(
+            selection: { [weak captureManager] in captureManager?.captureSelection() },
+            scrolling: { [weak captureManager] in captureManager?.captureScrolling() },
+            window: { [weak captureManager] in captureManager?.captureWindow() },
+            fullScreen: { [weak captureManager] in captureManager?.captureFullScreen() },
+            audio: { [weak audioController] in audioController?.show() },
+        )
         menuBarController = MenuBarController(
-            onCaptureSelection: { [weak captureManager] in captureManager?.captureSelection() },
-            onCaptureFullScreen: { [weak captureManager] in captureManager?.captureFullScreen() },
-            onCaptureWindow: { [weak captureManager] in captureManager?.captureWindow() },
-            onCaptureScrolling: { [weak captureManager] in captureManager?.captureScrolling() },
+            handlers: handlers,
             onAbout: { [weak settingsWindowController] in settingsWindowController?.showAbout() },
             onSettings: { [weak settingsWindowController] in settingsWindowController?.show() },
             onQuit: { NSApp.terminate(nil) },
-            hotkeyProvider: { [weak settings] in
-                guard let settings else {
-                    return MenuBarController.HotkeyBindings(
-                        selection: nil,
-                        fullScreen: nil,
-                        window: nil,
-                        scrolling: nil,
-                    )
-                }
-                return MenuBarController.HotkeyBindings(
-                    selection: settings.hotkeyRegistrationStatuses[.selection] == .registered
-                        ? settings.hotkeySelection : nil,
-                    fullScreen: settings.hotkeyRegistrationStatuses[.fullScreen] == .registered
-                        ? settings.hotkeyFullScreen : nil,
-                    window: settings.hotkeyRegistrationStatuses[.window] == .registered
-                        ? settings.hotkeyWindow : nil,
-                    scrolling: settings.hotkeyRegistrationStatuses[.scrolling] == .registered
-                        ? settings.hotkeyScrolling : nil,
-                )
+            hotkeyProvider: { [weak settings] action in
+                guard let settings, settings.hotkeyRegistrationStatuses[action] == .registered else { return nil }
+                return settings.hotkeyConfiguration[action]
             },
         )
 
@@ -78,7 +69,16 @@ final class AppController {
     }
 
     func prepareForTermination() async -> Bool {
-        await captureManager.prepareForTermination()
+        await audioController.pauseForTermination()
+        let ready = await captureManager.prepareForTermination()
+        if !ready {
+            audioController.cancelTermination()
+        }
+        return ready
+    }
+
+    func confirmAudioTermination() -> Bool {
+        audioController.confirmTermination()
     }
 
     var hasPendingTerminationWork: Bool {
@@ -87,6 +87,7 @@ final class AppController {
 
     func stop() {
         cancellables.removeAll()
+        audioController.cleanup()
         captureManager.cleanup()
         hotkeyManager.shutdown()
     }
@@ -122,12 +123,6 @@ final class AppController {
     }
 
     private func registerHotkeys(_ configuration: HotkeyConfiguration) {
-        let handlers = HotkeyHandlers(
-            selection: { [weak self] in self?.captureManager.captureSelection() },
-            scrolling: { [weak self] in self?.captureManager.captureScrolling() },
-            window: { [weak self] in self?.captureManager.captureWindow() },
-            fullScreen: { [weak self] in self?.captureManager.captureFullScreen() },
-        )
         let statuses = hotkeyManager.replaceRegistrations(configuration: configuration, handlers: handlers)
         settings.updateHotkeyRegistrationStatuses(statuses)
         menuBarController.refreshHotkeys()

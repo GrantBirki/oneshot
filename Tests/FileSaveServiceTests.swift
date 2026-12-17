@@ -55,6 +55,55 @@ final class FileSaveServiceTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "missing.png")
     }
 
+    func testSaveAsDoesNotOverwriteAFileCreatedDuringExport() throws {
+        let destination = tempDirectory.appendingPathComponent("clip.wav")
+        let other = Data("other".utf8)
+        assertSaveAsConflict(at: destination) {
+            try other.write(to: destination)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), other)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path), ["clip.wav"])
+    }
+
+    func testSaveAsDoesNotOverwriteAReplacementDuringExport() throws {
+        let destination = tempDirectory.appendingPathComponent("clip.wav")
+        try Data("original".utf8).write(to: destination)
+        let replacement = Data("replacement".utf8)
+        assertSaveAsConflict(at: destination) {
+            try replacement.write(to: destination, options: .atomic)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), replacement)
+    }
+
+    func testSaveAsPreservesOriginalWhenParentMovesDuringExport() throws {
+        let directory = tempDirectory.appendingPathComponent("folder")
+        let moved = tempDirectory.appendingPathComponent("moved")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let destination = directory.appendingPathComponent("clip.wav")
+        let original = Data("original".utf8)
+        try original.write(to: destination)
+        assertSaveAsConflict(at: destination) {
+            try FileManager.default.moveItem(at: directory, to: moved)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        }
+        XCTAssertEqual(try Data(contentsOf: moved.appendingPathComponent("clip.wav")), original)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+    }
+
+    private func assertSaveAsConflict(at destination: URL, duringExport: () throws -> Void) {
+        var staged = false
+        XCTAssertThrowsError(try FileSaveService.publish(
+            to: SaveDirectory(url: destination.deletingLastPathComponent()),
+            filename: destination.lastPathComponent,
+            replaceExisting: true,
+        ) { file in
+            try file.write(contentsOf: Data("export".utf8))
+            try duringExport()
+            staged = true
+        })
+        XCTAssertTrue(staged)
+    }
+
     func testUniqueURLSkipsExistingNumberedSuffixes() throws {
         try Data().write(to: tempDirectory.appendingPathComponent("screenshot.png"))
         try Data().write(to: tempDirectory.appendingPathComponent("screenshot-2.png"))

@@ -73,12 +73,13 @@ if [[ -n "$NOTARY_PROFILE" && -z "$CODESIGN_IDENTITY" ]]; then
   exit 1
 fi
 
+codesign_args=(--force --options runtime --entitlements "$DIR/OneShot.entitlements")
 if [[ -n "$CODESIGN_IDENTITY" ]]; then
-  codesign_args=(--force --options runtime --timestamp --sign "$CODESIGN_IDENTITY")
-  codesign "${codesign_args[@]}" "$STAGING_APP"
+  codesign_args+=(--timestamp --sign "$CODESIGN_IDENTITY")
 else
-  codesign --force --options runtime --sign - "$STAGING_APP"
+  codesign_args+=(--sign -)
 fi
+codesign "${codesign_args[@]}" "$STAGING_APP"
 
 codesign --verify --deep --strict "$STAGING_APP"
 

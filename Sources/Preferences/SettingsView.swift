@@ -190,8 +190,7 @@ struct OutputSettingsPane: View {
                         }
                     }
                 }
-                .disabled(!settings.usesDiskOutput)
-                .help(diskOutputHelp)
+                .help("Choose where to save audio clips and screenshots.")
 
                 if !settings.previewEnabled {
                     Picker("Default output", selection: $settings.previewDisabledOutputBehavior) {
@@ -207,7 +206,7 @@ struct OutputSettingsPane: View {
         }
         .onChange(of: settings.saveLocationOption, initial: true) { _, option in
             if option == .custom, !settings.customSavePath.isEmpty, settings.saveDirectory?.verifiedURL == nil {
-                customDirectoryError = "Choose your custom folder again to confirm where screenshots should be saved."
+                customDirectoryError = "Choose your custom folder again to confirm where to save files."
             }
         }
         .onChange(of: customPathFocused) { _, focused in
@@ -243,7 +242,7 @@ struct OutputSettingsPane: View {
     var diskOutputHelp: String {
         settings.usesDiskOutput
             ? "Choose how screenshot files are named and where they are saved."
-            : "Enable disk output to configure filenames and save locations."
+            : "Enable disk output to configure screenshot filenames."
     }
 
     var clipboardHelp: String {

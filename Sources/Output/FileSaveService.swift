@@ -12,16 +12,36 @@ enum FileSaveService {
     }
 
     static func save(pngData: Data, to directory: SaveDirectory, filename: String) throws -> SavedScreenshot {
+        try publish(to: directory, filename: filename) { try $0.write(contentsOf: pngData) }
+    }
+
+    static func publish(
+        to directory: SaveDirectory,
+        filename: String,
+        replaceExisting: Bool = false,
+        write: (FileHandle) throws -> Void,
+    ) throws -> SavedScreenshot {
+        guard !filename.utf8.contains(0x2F), !filename.utf8.contains(0) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
         let parent = try directory.openForWriting()
+        let original = replaceExisting ? try fileToReplace(filename, in: parent) : nil
         return try withPrivateStagingDirectory(in: parent) { staging in
             let file = try makeStagingFile(in: staging)
             defer { unlinkat(staging, "image", 0) }
-            try file.write(contentsOf: pngData)
+            try write(file)
+            if replaceExisting {
+                try verify(parent, at: directory.url.path)
+                if let original {
+                    try verify(original, at: filename, in: parent)
+                }
+            }
+            let flags = original == nil ? UInt32(RENAME_EXCL) : 0
             let name = try uniqueName(for: filename) { candidate in
-                if renameatx_np(staging, "image", parent.fileDescriptor, candidate, UInt32(RENAME_EXCL)) == 0 {
+                if renameatx_np(staging, "image", parent.fileDescriptor, candidate, flags) == 0 {
                     return true
                 }
-                guard errno == EEXIST else { throw POSIXError.current }
+                guard !replaceExisting, errno == EEXIST else { throw POSIXError.current }
                 return false
             }
             let url = directory.url.appendingPathComponent(name)
@@ -38,10 +58,31 @@ enum FileSaveService {
         return fileURL
     }
 
-    private static func uniqueName(for filename: String, publish: (String) throws -> Bool) throws -> String {
-        guard !filename.utf8.contains(0x2F), !filename.utf8.contains(0) else {
-            throw CocoaError(.fileWriteInvalidFileName)
+    private static func fileToReplace(_ name: String, in parent: FileHandle) throws -> FileHandle? {
+        // Pin the chosen file so a replacement cannot reuse its inode during a long export.
+        let descriptor = openat(parent.fileDescriptor, name, O_EVTONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard descriptor >= 0 else {
+            if errno == ENOENT {
+                return nil
+            }
+            throw POSIXError.current
         }
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    private static func verify(_ handle: FileHandle, at path: String, in parent: FileHandle? = nil) throws {
+        var original = stat()
+        var current = stat()
+        let flags = parent == nil ? 0 : AT_SYMLINK_NOFOLLOW
+        guard fstat(handle.fileDescriptor, &original) == 0,
+              fstatat(parent?.fileDescriptor ?? AT_FDCWD, path, &current, flags) == 0
+        else { throw POSIXError.current }
+        guard original.st_dev == current.st_dev, original.st_ino == current.st_ino else {
+            throw CocoaError(.fileWriteFileExists)
+        }
+    }
+
+    private static func uniqueName(for filename: String, publish: (String) throws -> Bool) throws -> String {
         if try publish(filename) {
             return filename
         }

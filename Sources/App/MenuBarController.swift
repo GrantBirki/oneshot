@@ -2,44 +2,29 @@ import Cocoa
 
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
-    struct HotkeyBindings {
-        let selection: Hotkey?
-        let fullScreen: Hotkey?
-        let window: Hotkey?
-        let scrolling: Hotkey?
-    }
-
     private let statusItem: NSStatusItem
-    private let onCaptureSelection: () -> Void
-    private let onCaptureFullScreen: () -> Void
-    private let onCaptureWindow: () -> Void
-    private let onCaptureScrolling: () -> Void
+    private let handlers: HotkeyHandlers
     private let onAbout: () -> Void
     private let onSettings: () -> Void
     private let onQuit: () -> Void
-    private let hotkeyProvider: () -> HotkeyBindings
+    private let hotkeyProvider: (HotkeyAction) -> Hotkey?
     private var menu: NSMenu?
     private let selectionItem: NSMenuItem
     private let scrollingItem: NSMenuItem
     private let windowItem: NSMenuItem
     private let fullScreenItem: NSMenuItem
+    private let audioItem: NSMenuItem
     private let aboutItem: NSMenuItem
     private var isScrollingCaptureActive = false
 
     init(
-        onCaptureSelection: @escaping () -> Void,
-        onCaptureFullScreen: @escaping () -> Void,
-        onCaptureWindow: @escaping () -> Void,
-        onCaptureScrolling: @escaping () -> Void,
+        handlers: HotkeyHandlers,
         onAbout: @escaping () -> Void,
         onSettings: @escaping () -> Void,
         onQuit: @escaping () -> Void,
-        hotkeyProvider: @escaping () -> HotkeyBindings,
+        hotkeyProvider: @escaping (HotkeyAction) -> Hotkey?,
     ) {
-        self.onCaptureSelection = onCaptureSelection
-        self.onCaptureFullScreen = onCaptureFullScreen
-        self.onCaptureWindow = onCaptureWindow
-        self.onCaptureScrolling = onCaptureScrolling
+        self.handlers = handlers
         self.onAbout = onAbout
         self.onSettings = onSettings
         self.onQuit = onQuit
@@ -65,6 +50,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             action: #selector(captureFullScreen),
             keyEquivalent: "",
         )
+        audioItem = NSMenuItem(title: "Capture Audio", action: #selector(captureAudio), keyEquivalent: "")
         aboutItem = NSMenuItem(
             title: "About OneShot",
             action: #selector(openAbout),
@@ -76,19 +62,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         scrollingItem.target = self
         windowItem.target = self
         fullScreenItem.target = self
+        audioItem.target = self
         aboutItem.target = self
     }
 
     func start() {
         if let button = statusItem.button {
-            if let image = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: "OneShot") {
-                button.image = image
-                button.imagePosition = .imageOnly
-            } else {
-                button.title = "OneShot"
-            }
-            button.setAccessibilityLabel("OneShot")
-            button.setAccessibilityHelp("Open OneShot capture and settings commands.")
+            Self.configureButton(button)
         } else {
             AppLog.app.error("Status item button unavailable")
         }
@@ -99,6 +79,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         updateScrollingTitle()
         refreshHotkeys()
         AppLog.app.info("Menu bar item started")
+    }
+
+    static func configureButton(_ button: NSStatusBarButton) {
+        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "OneShot"
+        button.setAccessibilityLabel(name)
+        button.setAccessibilityHelp("Open OneShot capture and settings commands.")
+        guard let aperture = NSImage(systemSymbolName: "camera.aperture", accessibilityDescription: name) else {
+            button.title = name
+            return
+        }
+
+        #if DEBUG
+            button.image = aperture.withSymbolConfiguration(.init(paletteColors: [.systemRed])) ?? aperture
+        #else
+            button.image = aperture
+        #endif
+        button.imagePosition = .imageOnly
     }
 
     func setVisible(_ isVisible: Bool) {
@@ -115,6 +112,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(windowItem)
 
         menu.addItem(fullScreenItem)
+
+        menu.addItem(audioItem)
 
         menu.addItem(.separator())
 
@@ -143,24 +142,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     func refreshHotkeys() {
-        let values = hotkeyProvider()
-        updateHotkeys(
-            selection: values.selection,
-            fullScreen: values.fullScreen,
-            window: values.window,
-            scrolling: values.scrolling,
-        )
+        applyHotkey(hotkeyProvider(.selection), to: selectionItem)
+        applyHotkey(hotkeyProvider(.fullScreen), to: fullScreenItem)
+        applyHotkey(hotkeyProvider(.window), to: windowItem)
+        applyHotkey(hotkeyProvider(.scrolling), to: scrollingItem)
+        applyHotkey(hotkeyProvider(.audio), to: audioItem)
     }
 
     func menuNeedsUpdate(_: NSMenu) {
         refreshHotkeys()
-    }
-
-    private func updateHotkeys(selection: Hotkey?, fullScreen: Hotkey?, window: Hotkey?, scrolling: Hotkey?) {
-        applyHotkey(selection, to: selectionItem)
-        applyHotkey(fullScreen, to: fullScreenItem)
-        applyHotkey(window, to: windowItem)
-        applyHotkey(scrolling, to: scrollingItem)
     }
 
     private func applyHotkey(_ value: Hotkey?, to item: NSMenuItem) {
@@ -176,19 +166,23 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func captureSelection() {
-        onCaptureSelection()
+        handlers.selection()
     }
 
     @objc private func captureWindow() {
-        onCaptureWindow()
+        handlers.window()
     }
 
     @objc private func captureScrolling() {
-        onCaptureScrolling()
+        handlers.scrolling()
     }
 
     @objc private func captureFullScreen() {
-        onCaptureFullScreen()
+        handlers.fullScreen()
+    }
+
+    @objc private func captureAudio() {
+        handlers.audio()
     }
 
     @objc private func openSettings() {
