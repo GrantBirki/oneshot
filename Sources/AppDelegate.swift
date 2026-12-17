@@ -43,20 +43,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let appController else { return .terminateNow }
         guard !terminationInProgress else { return .terminateLater }
 
-        guard appController.confirmAudioTermination() else { return .terminateCancel }
-
-        if previousTerminationFailed, appController.hasPendingTerminationWork {
+        let forceQuit = previousTerminationFailed && appController.hasPendingTerminationWork
+        if forceQuit {
             let alert = NSAlert()
             alert.messageText = "Quit and discard the unsaved screenshot?"
             alert.informativeText = "OneShot could not safely finish the pending screenshot. Quitting now may discard it."
             alert.alertStyle = .warning
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Quit Anyway")
-            if alert.runModal() == .alertSecondButtonReturn {
-                appController.stop()
-                return .terminateNow
-            }
-            return .terminateCancel
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+
+        guard appController.confirmAudioTermination() else { return .terminateCancel }
+        if forceQuit {
+            appController.stop()
+            return .terminateNow
         }
         previousTerminationFailed = false
 

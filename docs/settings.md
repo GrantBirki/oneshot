@@ -38,7 +38,7 @@ Notes:
 
 OneShot starts with `System Audio` and remembers the last mode you choose in the panel, including `Microphone` and `System + Mic`. Each new panel uses your Mac's default microphone. Open the source menu again to pick a different input for this recording.
 
-In Settings → Capture → Capture Audio, drag `Panel transparency` to adjust the background of the open panel in 1% increments. At 0% the background is solid. At 100% (the default) clear glass lets more of the desktop show through, with a light tint to keep the waveform and controls readable. Turning on Reduce Transparency in macOS keeps the panel solid without changing your saved setting.
+In Settings → Capture → Capture Audio, drag `Panel transparency` to adjust the background in 1% increments. The default is 55%. OneShot remembers your choice and keeps it when you switch to another app. At 0% the background is solid. At 100% clear glass lets more of the desktop show through, with a light tint to keep the waveform and controls readable. Turning on Reduce Transparency in macOS keeps the panel solid without changing your saved setting.
 
 The checkmark saves the selected audio as `audio_<timestamp>.wav` in your save location. If saving fails, the panel keeps your selection and offers Retry and Save As.
 

@@ -3,6 +3,7 @@ import AppKit
 final class AudioTrimHandle: NSView {
     let isStart: Bool
     private var grabOffset: CGFloat = 0
+    private var lastPointerX: CGFloat = 0
 
     init(isStart: Bool) {
         self.isStart = isStart
@@ -58,19 +59,27 @@ final class AudioTrimHandle: NSView {
               !waveform.isInteracting, !waveform.state.selection.isEmpty else { return }
         focusRingType = .none
         window?.makeFirstResponder(self)
+        lastPointerX = event.locationInWindow.x
         grabOffset = convert(event.locationInWindow, from: nil).x - (isStart ? bounds.width : 0)
         waveform.beginTrim(self)
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let waveform = superview as? AudioWaveform, waveform.activeHandle === self else { return }
-        let position = waveform.convert(event.locationInWindow, from: nil).x - grabOffset
-        move(to: waveform.dragFrame(at: position))
+        updateTrim(at: event.locationInWindow, in: waveform)
     }
 
-    override func mouseUp(with _: NSEvent) {
+    override func mouseUp(with event: NSEvent) {
         guard let waveform = superview as? AudioWaveform, waveform.activeHandle === self else { return }
+        updateTrim(at: event.locationInWindow, in: waveform)
         waveform.endGesture()
+    }
+
+    private func updateTrim(at point: NSPoint, in waveform: AudioWaveform) {
+        guard point.x != lastPointerX else { return }
+        lastPointerX = point.x
+        let position = waveform.convert(point, from: nil).x - grabOffset
+        move(to: waveform.dragFrame(at: position))
     }
 
     override func resignFirstResponder() -> Bool {

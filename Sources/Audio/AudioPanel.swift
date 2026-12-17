@@ -1,21 +1,29 @@
 import AppKit
 import Combine
+import SwiftUI
 
-final class AudioPanelSurface: NSView {
-    static let radius: CGFloat = 24
-    var transparency = 1.0 {
-        didSet { needsDisplay = true }
+struct AudioPanelBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var transparency = SettingsStore.defaultAudioPanelTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24)
+        let opacity = reduceTransparency ? 1 : 1 - 0.7 * transparency
+        // Clear glass frosts over when the panel loses focus. Keep it on the rim only.
+        shape.fill(.ultraThinMaterial)
+            .materialActiveAppearance(.active)
+            .opacity(0.4)
+            .overlay { shape.fill(Color(nsColor: .windowBackgroundColor).opacity(opacity)) }
+            .overlay {
+                Color.clear.glassEffect(.clear, in: shape)
+                    .mask { shape.strokeBorder(lineWidth: 1) }
+            }
     }
+}
 
-    override func draw(_: NSRect) {
-        let amount = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : transparency
-        // Clear glass needs a little contrast behind the waveform, even at the highest setting.
-        NSColor.windowBackgroundColor.withAlphaComponent(1 - 0.7 * amount).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: Self.radius, yRadius: Self.radius).fill()
-    }
-
-    @objc func displayOptionsChanged(_: Notification) {
-        needsDisplay = true
+private final class AudioGlassView: NSHostingView<AudioPanelBackground> {
+    override func hitTest(_: NSPoint) -> NSView? {
+        nil
     }
 }
 
@@ -23,7 +31,7 @@ final class AudioPanelSurface: NSView {
 final class AudioPanel: NSPanel {
     var onAction: ((AudioPanelAction) -> Void)?
 
-    private let surface = AudioPanelSurface(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+    private let surface = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
     private var transparencyObservation: AnyCancellable?
     private let waveform = AudioWaveform(frame: NSRect(x: 14, y: 56, width: 332, height: 50))
     private let sourcePicker = AudioSourcePicker()
@@ -52,20 +60,13 @@ final class AudioPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let glass = NSGlassEffectView(frame: surface.frame)
-        glass.style = .clear
-        if #available(macOS 27, *) {
-            glass.effectIsInteractive = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        }
-        glass.cornerRadius = AudioPanelSurface.radius
-        glass.contentView = surface
-        surface.autoresizingMask = [.width, .height]
-        contentView = glass
-        transparencyObservation = transparency?.removeDuplicates().assign(to: \.transparency, on: surface)
-        NSWorkspace.shared.notificationCenter.addObserver(
-            surface, selector: #selector(AudioPanelSurface.displayOptionsChanged(_:)),
-            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil,
-        )
+        contentView = surface
+        let glass = AudioGlassView(rootView: AudioPanelBackground())
+        glass.sizingOptions = []
+        glass.frame = surface.bounds
+        glass.autoresizingMask = [.width, .height]
+        surface.addSubview(glass)
+        transparencyObservation = transparency?.removeDuplicates().assign(to: \.rootView.transparency, on: glass)
 
         waveform.onAction = { [weak self] in self?.onAction?($0) }
         sourcePicker.onSelect = { [weak self] in self?.onAction?($0) }

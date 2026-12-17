@@ -89,7 +89,10 @@ final class AudioCaptureWriter: @unchecked Sendable {
         }
 
         let bytes = buffers[0].mDataByteSize
-        guard bytes > 0 else { return }
+        if bytes == 0 {
+            guard buffers.allSatisfy({ $0.mDataByteSize == 0 }) else { return fail(.discontinuity) }
+            return
+        }
         guard bytes.isMultiple(of: format.mBytesPerFrame) else { return fail(.discontinuity) }
         let frames = bytes / format.mBytesPerFrame
         if time.mFlags.contains(.sampleTimeValid) {

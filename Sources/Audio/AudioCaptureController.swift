@@ -28,7 +28,7 @@ final class AudioCaptureController {
     private var playback: any AudioPlaying?
     private var filename = ""
     private(set) var state: AudioPanelState
-    var isTerminating = false
+    private var isTerminating = false
 
     init(
         settings: SettingsStore,
@@ -291,24 +291,37 @@ extension AudioCaptureController {
         recording != nil || clip != nil
     }
 
-    func confirmTermination() -> Bool {
-        if state.isBusy {
+    func confirmTermination(confirmDiscard: @MainActor () -> Bool = AudioCaptureController.confirmDiscard) -> Bool {
+        guard !state.isBusy, !hasUnsavedRecording || confirmDiscard() else {
             show()
             return false
         }
-        guard hasUnsavedRecording else { return true }
+        isTerminating = true
+        return true
+    }
+
+    private static func confirmDiscard() -> Bool {
         let alert = NSAlert()
         alert.messageText = "Quit and discard the unsaved recording?"
         alert.informativeText = "Cancel to return to the audio panel and save your recording."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Discard and Quit").hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn else {
-            show()
-            return false
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    func pauseForTermination() async {
+        // A pending screenshot can still prevent quitting. Keep the take until the app stops.
+        if state.phase == .recording {
+            await setRecordingPaused(true)
+        } else if state.isReviewing {
+            stopPlayback()
         }
-        cleanup()
-        return true
+        panel?.update(state)
+    }
+
+    func cancelTermination() {
+        isTerminating = false
     }
 
     func cleanup() {

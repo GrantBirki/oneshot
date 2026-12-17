@@ -1,5 +1,6 @@
 import AppKit
 @testable import OneShot
+import SwiftUI
 import XCTest
 
 @MainActor
@@ -8,8 +9,7 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         var actions: [AudioPanelAction] = []
         panel.onAction = { actions.append($0) }
-        let glass = try XCTUnwrap(panel.contentView as? NSGlassEffectView)
-        let surface = try XCTUnwrap(glass.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let buttons = surface.subviews.compactMap { $0 as? NSButton }.filter { !($0 is NSPopUpButton) }
         func visible() -> Set<String> {
             Set(buttons.filter { !$0.isHidden }.compactMap { $0.accessibilityLabel() })
@@ -54,7 +54,7 @@ final class AudioPanelTests: XCTestCase {
     func testRecordButtonStaysInPlaceAndStopsActiveOrPausedRecording() throws {
         let panel = AudioPanel()
         defer { panel.close() }
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let record = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }.first {
             $0.accessibilityLabel() == "Record system audio"
         })
@@ -87,14 +87,15 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel(transparency: settings.$audioPanelTransparency)
         defer { panel.close() }
         panel.update(review)
-        let glass = try XCTUnwrap(panel.contentView as? NSGlassEffectView)
-        let surface = try XCTUnwrap(glass.contentView as? AudioPanelSurface)
+        let surface = try XCTUnwrap(panel.contentView)
+        let glass = try XCTUnwrap(surface.subviews.first as? NSHostingView<AudioPanelBackground>)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
-        XCTAssertEqual(glass.style, .clear)
-        XCTAssertEqual(surface.transparency, 0.6)
+        XCTAssertEqual(glass.rootView.transparency, 0.6)
         for amount in [0.0, 0.35, 1.0] {
             settings.audioPanelTransparency = amount
-            XCTAssertEqual(surface.transparency, amount)
+            panel.resignKey()
+            XCTAssertEqual(glass.rootView.transparency, amount)
+            XCTAssertEqual(glass.frame, surface.bounds)
             XCTAssertEqual(glass.alphaValue, 1)
             XCTAssertEqual(surface.alphaValue, 1)
             XCTAssertEqual(waveform.alphaValue, 1)
@@ -132,8 +133,7 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         defer { panel.close() }
         panel.update(review)
-        let glass = try XCTUnwrap(panel.contentView as? NSGlassEffectView)
-        let waveform = try XCTUnwrap(glass.contentView?.subviews.compactMap { $0 as? AudioWaveform }.first)
+        let waveform = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? AudioWaveform }.first)
         let start = try XCTUnwrap(waveform.subviews.first { $0.accessibilityLabel() == "Trim start" })
         var actions: [AudioPanelAction] = []
         panel.onAction = { actions.append($0) }
@@ -152,7 +152,7 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         defer { panel.close() }
         panel.update(review)
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
         var actions: [AudioPanelAction] = []
         panel.onAction = { actions.append($0) }
@@ -174,11 +174,13 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         defer { panel.close() }
         panel.update(review)
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let timer = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
         XCTAssertEqual(timer.stringValue, review.timeLabel)
         XCTAssertFalse(timer.isSelectable)
-        XCTAssertFalse(surface.subviews.contains { !$0.isHidden && $0 is NSDraggingSource })
+        for view in surface.subviews where !view.isHidden && view is NSDraggingSource {
+            XCTAssertNil(view.hitTest(NSPoint(x: view.frame.midX, y: view.frame.midY)))
+        }
 
         let save = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSButton }.first {
             $0.accessibilityLabel() == "Save selection"
@@ -193,7 +195,7 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         defer { panel.close() }
         panel.update(review)
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
         var actions: [AudioPanelAction] = []
         panel.onAction = { actions.append($0) }
@@ -211,7 +213,7 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         defer { panel.close() }
         panel.update(review)
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
         let center = waveform.bounds.midX
         let fineFrame = waveform.frame(at: center + 2)
@@ -236,7 +238,7 @@ final class AudioPanelTests: XCTestCase {
         let panel = AudioPanel()
         defer { panel.close() }
         panel.update(review)
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
         let start = try XCTUnwrap(waveform.subviews.first { $0.accessibilityLabel() == "Trim start" })
         let timer = try XCTUnwrap(surface.subviews.compactMap { $0 as? NSTextField }.first { !$0.isHidden })
@@ -288,7 +290,7 @@ extension AudioPanelTests {
     func testSpaceRequiresExplicitRecordingAndIgnoresAnActiveGesture() throws {
         let panel = AudioPanel()
         defer { panel.close() }
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
         let space = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber,

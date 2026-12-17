@@ -8,6 +8,7 @@ private typealias LegacyKeys = SettingsStoreLegacyKeys
 final class SettingsStore: ObservableObject {
     static let defaultSaveDelaySeconds: Double = 7
     static let maximumSaveDelaySeconds: Double = 3600
+    static let defaultAudioPanelTransparency: Double = 0.55
 
     @Published var autoLaunchEnabled: Bool {
         didSet { defaults.set(autoLaunchEnabled, forKey: Keys.autoLaunchEnabled) }
@@ -398,9 +399,9 @@ private extension SettingsStore {
     }
 
     static func loadFraction(from defaults: UserDefaults, key: String) -> Double {
-        let value = defaults.object(forKey: key) as? Double ?? 1
-        let clamped = clampFraction(value)
-        if clamped != value {
+        let value = defaults.object(forKey: key) as? Double
+        let clamped = clampFraction(value, key: key)
+        if let value, clamped != value {
             defaults.set(clamped, forKey: key)
         }
         return clamped
@@ -485,7 +486,7 @@ private extension SettingsStore {
 
     func persistFraction(_ path: ReferenceWritableKeyPath<SettingsStore, Double>, key: String) {
         let value = self[keyPath: path]
-        let clamped = Self.clampFraction(value)
+        let clamped = Self.clampFraction(value, key: key)
         if clamped != value {
             self[keyPath: path] = clamped
         }
@@ -500,8 +501,10 @@ private extension SettingsStore {
         defaults.set(clamped, forKey: Keys.saveDelaySeconds)
     }
 
-    static func clampFraction(_ value: Double) -> Double {
-        guard value.isFinite else { return 1 }
+    static func clampFraction(_ value: Double?, key: String) -> Double {
+        guard let value, value.isFinite else {
+            return key == Keys.audioPanelTransparency ? defaultAudioPanelTransparency : 1
+        }
         return min(max(value, 0), 1)
     }
 

@@ -9,7 +9,10 @@ final class AudioSettingsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = SettingsStore(defaults: defaults)
         XCTAssertEqual(settings.audioSource, .system)
-        XCTAssertEqual(settings.audioPanelTransparency, 1)
+        XCTAssertEqual(settings.audioPanelTransparency, 0.55)
+        XCTAssertNil(defaults.object(forKey: SettingsStoreKeys.audioPanelTransparency))
+        settings.audioPanelTransparency = 1
+        XCTAssertEqual(SettingsStore(defaults: defaults).audioPanelTransparency, 1)
 
         settings.audioPanelTransparency = 0.35
         for source in [AudioSource.microphone, .both, .system] {
@@ -31,8 +34,8 @@ final class AudioSettingsTests: XCTestCase {
         defaults.set(Double.nan, forKey: SettingsStoreKeys.audioPanelTransparency)
         let settings = SettingsStore(defaults: defaults)
         XCTAssertEqual(settings.audioSource, .system)
-        XCTAssertEqual(settings.audioPanelTransparency, 1)
-        XCTAssertEqual(defaults.double(forKey: SettingsStoreKeys.audioPanelTransparency), 1)
+        XCTAssertEqual(settings.audioPanelTransparency, 0.55)
+        XCTAssertEqual(defaults.double(forKey: SettingsStoreKeys.audioPanelTransparency), 0.55)
 
         settings.audioPanelTransparency = -0.2
         XCTAssertEqual(settings.audioPanelTransparency, 0)
@@ -40,7 +43,7 @@ final class AudioSettingsTests: XCTestCase {
         settings.audioPanelTransparency = 1.2
         XCTAssertEqual(settings.audioPanelTransparency, 1)
         settings.audioPanelTransparency = .infinity
-        XCTAssertEqual(settings.audioPanelTransparency, 1)
-        XCTAssertEqual(defaults.double(forKey: SettingsStoreKeys.audioPanelTransparency), 1)
+        XCTAssertEqual(settings.audioPanelTransparency, 0.55)
+        XCTAssertEqual(defaults.double(forKey: SettingsStoreKeys.audioPanelTransparency), 0.55)
     }
 }

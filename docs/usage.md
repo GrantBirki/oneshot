@@ -46,11 +46,11 @@ Scrolling capture is intentionally downward-only. Reverse movement is ignored in
 4. Drag either yellow handle to trim. **Play** previews the selection and changes to **Pause** during playback. Drag inside the selection to scrub. If the clip was playing, playback resumes when you let go inside the selection. Trimming or reaching the end returns you to the start of the selection.
 5. Click the checkmark to save the selection as a WAV in your save location, or click Trash to discard the recording.
 
-Space pauses or resumes recording or playback while the panel has focus. It cannot start a new recording.
+Space pauses or resumes recording or playback while the panel has focus. If you use keyboard navigation to focus a button, Space activates that button.
 
 For precise cuts, hold still on a handle or the waveform. The view zooms in 5× around the pointer and the timer shows milliseconds. Release to see the whole clip again. You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
 
-System audio includes notifications routed to your current output and excludes OneShot's own sounds. When recording both sources, use headphones to keep the mic from picking up your speakers.
+System audio includes notifications routed to your current output and excludes OneShot's own sounds. On audio interfaces with multiple output streams, OneShot records only the first stream. When recording both sources, use headphones to keep the mic from picking up your speakers.
 
 OneShot saves a 32-bit float WAV. A single source keeps the sample rate, channels and levels delivered by Core Audio. **System + Mic** syncs the microphone to the system audio and mixes both at half gain into one file. Use a mono mic or one with the same channel count as your output. Trimming copies the selected samples without resampling.
 

@@ -35,6 +35,48 @@ final class AudioWaveformGestureTests: XCTestCase {
         XCTAssertEqual(actions, [.pausePlayback])
     }
 
+    func testTrimCommitsReleaseBeyondTheLastDragWithGrabOffset() throws {
+        let panel = makePanel()
+        defer { panel.close() }
+        let start = try XCTUnwrap(waveform.subviews.first { $0.accessibilityLabel() == "Trim start" })
+        let grab = start.frame.minX + 1
+        let dragged = waveform.frame(at: start.frame.maxX + 8)
+        let released = waveform.frame(at: start.frame.maxX + 12)
+
+        try start.mouseDown(with: event(.leftMouseDown, at: grab))
+        try start.mouseDragged(with: event(.leftMouseDragged, at: grab + 8))
+        try start.mouseUp(with: event(.leftMouseUp, at: grab + 12))
+        XCTAssertEqual(actions, [.trim(dragged ..< 96000), .trim(released ..< 96000)])
+        XCTAssertFalse(waveform.isInteracting)
+    }
+
+    func testClickAndHoldLeaveTrimUnchangedUntilPointerMoves() async throws {
+        let panel = makePanel()
+        defer { panel.close() }
+        let end = try XCTUnwrap(waveform.subviews.first { $0.accessibilityLabel() == "Trim end" })
+        let grab = end.frame.midX
+        let probe = end.frame.minX - 10
+        let original = waveform.frame(at: probe)
+        try end.mouseDown(with: event(.leftMouseDown, at: grab))
+        try end.mouseUp(with: event(.leftMouseUp, at: grab))
+        try end.mouseDown(with: event(.leftMouseDown, at: grab))
+        for _ in 0 ..< 100 {
+            if waveform.frame(at: probe) != original {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNotEqual(waveform.frame(at: probe), original)
+        try end.mouseUp(with: event(.leftMouseUp, at: grab))
+        XCTAssertEqual(waveform.frame(at: probe), original)
+        XCTAssertTrue(actions.isEmpty)
+
+        try end.mouseDown(with: event(.leftMouseDown, at: grab))
+        try end.mouseDragged(with: event(.leftMouseDragged, at: grab - 10))
+        try end.mouseUp(with: event(.leftMouseUp, at: grab - 10))
+        XCTAssertEqual(actions, [.trim(48000 ..< original)])
+    }
+
     func testCancelScrubSuppressesSeekAndRejectsSimultaneousTrim() throws {
         let panel = makePanel()
         defer { panel.close() }

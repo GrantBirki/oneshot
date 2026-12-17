@@ -15,6 +15,7 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.phase, .ready)
         XCTAssertFalse(controller.hasUnsavedRecording)
         XCTAssertTrue(controller.confirmTermination())
+        controller.cancelTermination()
         await controller.perform(.record)
         let url = try XCTUnwrap(recorder.url)
         XCTAssertEqual(recorder.source, .system)
@@ -50,6 +51,33 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
         await controller.perform(.discard)
         XCTAssertFalse(controller.hasUnsavedRecording)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testCanceledQuitKeepsTheTakeAndTrimUntilActualShutdown() async throws {
+        let controller = AudioCaptureController(settings: settings, recorder: recorder)
+        await controller.perform(.record)
+        let url = try XCTUnwrap(recorder.url)
+
+        XCTAssertTrue(controller.confirmTermination { true })
+        await controller.perform(.stop)
+        await controller.pauseForTermination()
+        await controller.perform(.resume)
+        XCTAssertEqual(recorder.events, [.record, .pause])
+        XCTAssertEqual(controller.state.phase, .paused)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
+
+        controller.cancelTermination()
+        await controller.perform(.stop)
+        await controller.perform(.trim(100 ..< 600))
+        XCTAssertTrue(controller.confirmTermination { true })
+        await controller.pauseForTermination()
+        await controller.perform(.discard)
+        controller.cancelTermination()
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.selection, 100 ..< 600)
+        XCTAssertTrue(controller.hasUnsavedRecording)
+        controller.cleanup()
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
     }
 

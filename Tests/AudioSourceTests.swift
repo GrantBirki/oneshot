@@ -7,7 +7,7 @@ final class AudioSourceTests: XCTestCase {
     func testMenuChangesTheRecordingSourceWithoutStartingCapture() throws {
         let panel = AudioPanel()
         defer { panel.close() }
-        let surface = try XCTUnwrap((panel.contentView as? NSGlassEffectView)?.contentView)
+        let surface = try XCTUnwrap(panel.contentView)
         let picker = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioSourcePicker }.first)
         let menu = try XCTUnwrap(picker.menu)
         var actions: [AudioPanelAction] = []

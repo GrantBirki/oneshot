@@ -75,6 +75,28 @@ final class AudioCaptureWriterTests: XCTestCase {
         XCTAssertEqual(output.floatChannelData?[0][0], sample)
     }
 
+    func testPlanarInputIgnoresEmptyBuffersButStopsWhenOnlyOneChannelIsEmpty() throws {
+        let recording = try AudioRecordingFile()
+        let buffer = try stereoBuffer(rate: 48000, interleaved: false)
+        let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+        writer.append(buffer.audioBufferList, at: timestamp(0))
+
+        withExtendedLifetime(buffer) {
+            let channels = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+            let bytes = channels[1].mDataByteSize
+            channels[0].mDataByteSize = 0
+            channels[1].mDataByteSize = 0
+            writer.append(channels.unsafePointer, at: timestamp(2))
+            XCTAssertNil(writer.failure)
+
+            channels[1].mDataByteSize = bytes
+            writer.append(channels.unsafePointer, at: timestamp(2))
+            XCTAssertEqual(writer.failure, .discontinuity)
+        }
+        XCTAssertThrowsError(try writer.finish())
+        XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 2)
+    }
+
     func testChangedChannelCountDoesNotAppendCorruptedFrames() throws {
         let recording = try AudioRecordingFile()
         let buffer = try stereoBuffer(rate: 48000, interleaved: true)
