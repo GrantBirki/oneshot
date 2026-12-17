@@ -90,6 +90,7 @@ final class AudioPanelTests: XCTestCase {
         let glass = try XCTUnwrap(panel.contentView as? NSGlassEffectView)
         let surface = try XCTUnwrap(glass.contentView as? AudioPanelSurface)
         let waveform = try XCTUnwrap(surface.subviews.compactMap { $0 as? AudioWaveform }.first)
+        XCTAssertEqual(glass.style, .clear)
         XCTAssertEqual(surface.transparency, 0.6)
         for amount in [0.0, 0.35, 1.0] {
             settings.audioPanelTransparency = amount

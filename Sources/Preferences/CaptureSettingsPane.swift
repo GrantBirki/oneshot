@@ -117,7 +117,7 @@ struct CaptureSettingsPane: View {
                     }
                 }
                 .disabled(reduceTransparency)
-                .help("Move left for a solid background or right for the full Liquid Glass effect.")
+                .help("Move left for a solid background or right to see more through the glass.")
                 if reduceTransparency {
                     Text("Reduce Transparency is on in macOS Accessibility settings.")
                         .foregroundStyle(.secondary)

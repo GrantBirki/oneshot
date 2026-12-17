@@ -9,8 +9,8 @@ final class AudioPanelSurface: NSView {
 
     override func draw(_: NSRect) {
         let amount = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency ? 0 : transparency
-        guard amount < 1 else { return }
-        NSColor.windowBackgroundColor.withAlphaComponent(1 - amount).setFill()
+        // Clear glass needs a little contrast behind the waveform, even at the highest setting.
+        NSColor.windowBackgroundColor.withAlphaComponent(1 - 0.7 * amount).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: Self.radius, yRadius: Self.radius).fill()
     }
 
@@ -53,7 +53,7 @@ final class AudioPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let glass = NSGlassEffectView(frame: surface.frame)
-        glass.style = .regular
+        glass.style = .clear
         if #available(macOS 27, *) {
             glass.effectIsInteractive = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         }
