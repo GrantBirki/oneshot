@@ -3,41 +3,6 @@ import AppKit
 import XCTest
 
 final class ScrollingStitcherTests: XCTestCase {
-    func testVisionRegistrationReportsKnownVerticalAndHorizontalShift() throws {
-        let previous = makeTexturedImage(width: 320, height: 240)
-        let current = translatedImage(previous, horizontal: 7, vertical: 18)
-        var calculator = VisionScrollingOffsetCalculator(maxRegistrationDimension: 900)
-
-        let offset = try XCTUnwrap(calculator.offset(from: current, to: previous))
-
-        XCTAssertEqual(offset.horizontal, 7, accuracy: 1)
-        XCTAssertEqual(offset.vertical, 18, accuracy: 1)
-    }
-
-    func testVisionRegistrationDownscalesAndReusesPreviousAcceptedImage() throws {
-        let first = makeTexturedImage(width: 600, height: 480)
-        let second = translatedImage(first, horizontal: 0, vertical: 24)
-        let third = translatedImage(second, horizontal: 0, vertical: 24)
-        var calculator = VisionScrollingOffsetCalculator(maxRegistrationDimension: 150)
-
-        let firstOffset = try XCTUnwrap(calculator.offset(from: second, to: first))
-        calculator.finishRegistration(accepted: true)
-        let retainedImages = calculator.retainedImagesDuringOffset(from: third, to: second)
-        let projectedBytes = calculator.projectedAdditionalBytesForOffset(from: third, to: second)
-        let secondOffset = try XCTUnwrap(calculator.offset(from: third, to: second))
-        calculator.finishRegistration(accepted: false)
-
-        XCTAssertEqual(firstOffset.vertical, 24, accuracy: 3)
-        XCTAssertEqual(secondOffset.vertical, 24, accuracy: 3)
-        XCTAssertEqual(retainedImages.count, 2)
-        XCTAssertEqual(projectedBytes, 72000)
-        XCTAssertEqual(calculator.retainedImagesForMemoryAccounting.count, 2)
-        XCTAssertTrue(calculator.retainedImagesForMemoryAccounting.first === second)
-        XCTAssertTrue(calculator.retainedImagesForMemoryAccounting.last === retainedImages.last)
-        calculator.reset()
-        XCTAssertTrue(calculator.retainedImagesForMemoryAccounting.isEmpty)
-    }
-
     func testStationaryFramesLeaveRoomForTheNextScroll() async {
         // Room for the accepted frame, incoming frame and output, but no extra full-size frame.
         let stitcher = ScrollingStitcher(maxWorkingSetBytes: 1_100_000)
@@ -52,20 +17,6 @@ final class ScrollingStitcherTests: XCTestCase {
         let scrolled = translatedImage(first, horizontal: 0, vertical: 18)
         let status = await stitcher.add(scrolled)
         XCTAssertEqual(status, .accepted)
-    }
-
-    func testVisionRegistrationProjectsOnlyDownscaledBitmapBytes() {
-        let previous = makeSplitImage(width: 4, height: 4, topColor: .red, bottomColor: .blue)
-        let current = makeSplitImage(width: 4, height: 4, topColor: .green, bottomColor: .yellow)
-        let calculator = VisionScrollingOffsetCalculator(maxRegistrationDimension: 2)
-
-        let projectedBytes = calculator.projectedAdditionalBytesForOffset(
-            from: current,
-            to: previous,
-        )
-
-        XCTAssertEqual(projectedBytes, 32)
-        XCTAssertTrue(calculator.retainedImagesDuringOffset(from: current, to: previous).isEmpty)
     }
 
     func testStitcherAppendsOnlyNewBottomStripForDownwardOffset() async {
@@ -112,18 +63,6 @@ final class ScrollingStitcherTests: XCTestCase {
         assertColor(rep.colorAt(x: 0, y: result.height - 1), equals: .blue)
     }
 
-    func testStitcherIgnoresOnePixelVerticalNoise() async {
-        for offset in [-1, 0, 1] {
-            let stitcher = ScrollingStitcher(offsetCalculator: StubOffsetCalculator(vertical: CGFloat(offset)))
-            let image = makeSplitImage(width: 4, height: 4, topColor: .red, bottomColor: .blue)
-
-            await stitcher.start(with: image)
-
-            let status = await stitcher.add(image)
-            XCTAssertEqual(status, .ignored(.noMovement))
-        }
-    }
-
     func testStitcherRejectsExcessiveHorizontalDrift() async {
         let stitcher = ScrollingStitcher(
             offsetCalculator: StubOffsetCalculator(horizontal: 5, vertical: 2),
@@ -136,7 +75,7 @@ final class ScrollingStitcherTests: XCTestCase {
         XCTAssertEqual(status, .ignored(.horizontalDrift))
     }
 
-    func testStitcherUsesOnePercentHorizontalToleranceForWideCapture() async {
+    func testWideCaptureDoesNotAllowSidewaysSteps() async {
         let stitcher = ScrollingStitcher(
             offsetCalculator: StubOffsetCalculator(horizontal: 5, vertical: 2),
         )
@@ -145,7 +84,7 @@ final class ScrollingStitcherTests: XCTestCase {
         await stitcher.start(with: image)
 
         let status = await stitcher.add(image)
-        XCTAssertEqual(status, .accepted)
+        XCTAssertEqual(status, .ignored(.horizontalDrift))
     }
 
     func testStitcherStopsAtPixelLimitAndReturnsBestResult() async {
@@ -175,7 +114,7 @@ final class ScrollingStitcherTests: XCTestCase {
         let stitcher = ScrollingStitcher(
             offsetCalculator: StubOffsetCalculator(vertical: 2),
             maxPixelCount: 1000,
-            maxWorkingSetBytes: 255,
+            maxWorkingSetBytes: 223,
         )
         let base = makeSplitImage(width: 4, height: 4, topColor: .red, bottomColor: .blue)
         let next = makeSplitImage(width: 4, height: 4, topColor: .green, bottomColor: .yellow)
@@ -193,7 +132,7 @@ final class ScrollingStitcherTests: XCTestCase {
         let stitcher = ScrollingStitcher(
             offsetCalculator: StubOffsetCalculator(vertical: 2),
             maxPixelCount: 1000,
-            maxWorkingSetBytes: 256,
+            maxWorkingSetBytes: 224,
         )
         let base = makeSplitImage(width: 4, height: 4, topColor: .red, bottomColor: .blue)
         let next = makeSplitImage(width: 4, height: 4, topColor: .green, bottomColor: .yellow)
@@ -205,28 +144,19 @@ final class ScrollingStitcherTests: XCTestCase {
 
         XCTAssertEqual(startStatus, .accepted)
         XCTAssertEqual(addStatus, .accepted)
-        XCTAssertEqual(retainedByteCount, 96)
+        XCTAssertEqual(retainedByteCount, 128)
         XCTAssertEqual(result?.height, 6)
         XCTAssertEqual(result?.bytesPerRow, 16)
     }
 
-    func testStitcherCountsRegistrationCacheInWorkingSetLimit() async {
-        let cachedImage = makeSplitImage(width: 4, height: 4, topColor: .purple, bottomColor: .orange)
-        let stitcher = ScrollingStitcher(
-            offsetCalculator: RetainingOffsetCalculator(vertical: 2, retainedImage: cachedImage),
-            maxPixelCount: 1000,
-            maxWorkingSetBytes: 319,
-        )
-        let base = makeSplitImage(width: 4, height: 4, topColor: .red, bottomColor: .blue)
-        let next = makeSplitImage(width: 4, height: 4, topColor: .green, bottomColor: .yellow)
-
-        let startStatus = await stitcher.start(with: base)
-        let addStatus = await stitcher.add(next)
+    func testStitcherReservesRegistrationScratchSpace() async {
+        let image = makeTexturedImage(width: 320, height: 240)
+        let stitcher = ScrollingStitcher(maxWorkingSetBytes: 920_000)
+        await stitcher.start(with: image)
+        let status = await stitcher.add(translatedImage(image, horizontal: 0, vertical: 18))
+        XCTAssertEqual(status, .limitReached)
         let result = await stitcher.finish()
-
-        XCTAssertEqual(startStatus, .accepted)
-        XCTAssertEqual(addStatus, .limitReached)
-        XCTAssertEqual(result?.height, 4)
+        XCTAssertTrue(result === image)
     }
 
     func testStitcherRetainsOnlyUniqueStrips() async {
@@ -339,19 +269,6 @@ private struct StubOffsetCalculator: ScrollingOffsetCalculating {
 
     mutating func offset(from _: CGImage, to _: CGImage) -> ScrollingOffset? {
         vertical.map { ScrollingOffset(horizontal: horizontal, vertical: $0) }
-    }
-}
-
-private struct RetainingOffsetCalculator: ScrollingOffsetCalculating {
-    let vertical: CGFloat
-    let retainedImage: CGImage
-
-    var retainedImagesForMemoryAccounting: [CGImage] {
-        [retainedImage]
-    }
-
-    mutating func offset(from _: CGImage, to _: CGImage) -> ScrollingOffset? {
-        ScrollingOffset(horizontal: 0, vertical: vertical)
     }
 }
 

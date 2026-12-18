@@ -59,26 +59,30 @@ final class CaptureManager {
     private let windowOverlay = WindowCaptureOverlayController()
     private let outputCoordinator: OutputCoordinator
     private let previewController: PreviewController
-    private let scrollingCaptureSession = ScrollingCaptureSession()
+    private let scrollingCaptureSession: ScrollingCaptureSession
     private let scrollingOverlay = ScrollingCaptureOverlayController()
     private var sessionTracker = CaptureSessionTracker()
     private var preparationTask: Task<Void, Never>?
-    private var scrollingPreparationTask: Task<Void, Never>?
-    private var scrollingPreparationID: UUID?
     private var captureTask: Task<Void, Never>?
     private var activeOutputID: UUID?
     private var clipboardChangeCount = 0
+    private var displayRevision = 0
 
     var onScrollingCaptureStateChange: ((Bool) -> Void)?
 
     var hasPendingTerminationWork: Bool {
-        activeOutputID != nil || captureTask != nil || scrollingPreparationTask != nil
+        activeOutputID != nil || captureTask != nil || scrollingCaptureSession.isActive
     }
 
-    init(settings: SettingsStore) {
+    init(settings: SettingsStore, scrollingCaptureSession: ScrollingCaptureSession = ScrollingCaptureSession()) {
+        self.scrollingCaptureSession = scrollingCaptureSession
         self.settings = settings
         previewController = PreviewController()
         outputCoordinator = OutputCoordinator(settings: settings)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(displaysChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil,
+        )
         outputCoordinator.setScheduledSaveFailureHandler { [weak self] id, error in
             guard let self, activeOutputID == id else { return }
             previewController.showRecovery(for: error)
@@ -121,11 +125,20 @@ final class CaptureManager {
         }
     }
 
+    func startScrollingSession(rect: CGRect) -> Bool {
+        let started = scrollingCaptureSession.start(rect: rect) { [weak self] result in
+            self?.finishScrollingCapture(result, anchorRect: rect)
+        }
+        guard started else { return false }
+        sessionTracker.transition(to: .scrolling)
+        updateScrollingCaptureState(isActive: true)
+        return true
+    }
+
     func prepareForTermination() async -> Bool {
         previewController.beginTermination()
         preparationTask?.cancel()
         preparationTask = nil
-        cancelScrollingPreparation()
 
         switch sessionTracker.state {
         case .selecting:
@@ -135,10 +148,12 @@ final class CaptureManager {
             windowOverlay.cancel()
             sessionTracker.reset()
         case .scrolling:
-            scrollingCaptureSession.cancel()
-            scrollingOverlay.hide()
-            updateScrollingCaptureState(isActive: false)
-            sessionTracker.reset()
+            // The session callback starts captureTask, which must finish before the pending save.
+            guard await scrollingCaptureSession.stopAndWait(timeout: .seconds(5)) else {
+                previewController.cancelTermination()
+                presentCaptureFailure("OneShot is finishing the scrolling screenshot. Try quitting again shortly.")
+                return false
+            }
         case .idle, .processing:
             break
         }
@@ -179,7 +194,6 @@ final class CaptureManager {
     func cleanup() {
         preparationTask?.cancel()
         preparationTask = nil
-        cancelScrollingPreparation()
         captureTask?.cancel()
         captureTask = nil
         previewController.cancelCurrentAction()
@@ -194,6 +208,37 @@ final class CaptureManager {
 }
 
 private extension CaptureManager {
+    @objc func displaysChanged(_: Notification) {
+        displayRevision += 1
+        switch sessionTracker.state {
+        case .selecting, .windowSelecting:
+            selectionOverlay.cancel()
+            windowOverlay.cancel()
+            finishSession(sessionTracker.state)
+            presentCaptureFailure("The display layout changed. Select the area or window again.")
+        case .scrolling:
+            scrollingCaptureSession.displayChanged()
+        case .processing, .idle:
+            break
+        }
+    }
+
+    func displaysUnchanged(since revision: Int) -> Bool {
+        guard revision == displayRevision else {
+            presentCaptureFailure("The display layout changed during capture. Please try again.")
+            return false
+        }
+        return true
+    }
+
+    func presentDisplayCaptureFailure(rect: CGRect?) {
+        if let rect, ScreenCaptureService.exceedsCaptureLimit(rect: rect) {
+            presentCaptureFailure("This area is too large. Select a smaller area or capture one display at a time.")
+        } else {
+            presentCaptureFailure("OneShot could not capture the selected display area. Please try again.")
+        }
+    }
+
     func prepareForCapture(_ operation: @escaping @MainActor () -> Void) {
         guard preparationTask == nil, sessionTracker.state == .idle else {
             rejectConcurrentCapture()
@@ -225,6 +270,7 @@ private extension CaptureManager {
                 return
             }
             sessionTracker.transition(to: .processing)
+            let revision = displayRevision
             captureTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
@@ -235,9 +281,10 @@ private extension CaptureManager {
                     rect: selection.rect,
                     excludingWindowIDs: selection.excludeWindowIDs,
                 ) else {
-                    presentCaptureFailure("OneShot could not capture the selected area. Please try again.")
+                    presentDisplayCaptureFailure(rect: selection.rect)
                     return
                 }
+                guard displaysUnchanged(since: revision) else { return }
                 await handleCapture(image, displaySize: selection.rect.size, anchorRect: selection.rect)
             }
         }
@@ -245,6 +292,7 @@ private extension CaptureManager {
 
     func startFullScreenCapture() {
         guard beginSession(.processing) else { return }
+        let revision = displayRevision
         captureTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -252,9 +300,10 @@ private extension CaptureManager {
                 finishSession(.processing)
             }
             guard let image = await ScreenCaptureService.captureFullScreen() else {
-                presentCaptureFailure("OneShot could not capture the displays. Please try again.")
+                presentDisplayCaptureFailure(rect: ScreenFrameHelper.allScreensFrame())
                 return
             }
+            guard displaysUnchanged(since: revision) else { return }
             let frame = ScreenFrameHelper.allScreensFrame()
             let size = frame?.size ?? NSSize(width: image.width, height: image.height)
             await handleCapture(image, displaySize: size, anchorRect: frame)
@@ -271,6 +320,7 @@ private extension CaptureManager {
                 return
             }
             sessionTracker.transition(to: .processing)
+            let revision = displayRevision
             captureTask = Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
@@ -281,6 +331,7 @@ private extension CaptureManager {
                     presentCaptureFailure("OneShot could not capture the selected window. It may have closed or moved.")
                     return
                 }
+                guard displaysUnchanged(since: revision) else { return }
                 await handleCapture(image, displaySize: windowInfo.bounds.size, anchorRect: windowInfo.bounds)
             }
         }
@@ -300,48 +351,24 @@ private extension CaptureManager {
                 finishSession(.selecting)
                 return
             }
-            let anchorRect = selection.rect.integral
-            let preparationID = UUID()
-            scrollingPreparationID = preparationID
-            scrollingPreparationTask = Task { @MainActor [weak self] in
-                guard let self else { return }
-                defer {
-                    if scrollingPreparationID == preparationID {
-                        scrollingPreparationTask = nil
-                        scrollingPreparationID = nil
-                    }
+            let rect = selection.rect
+            let preflight = ScreenCaptureService.preflightScrollingCapture(rect: rect)
+            guard preflight == .ready else {
+                finishSession(.selecting)
+                if preflight == .multipleDisplays {
+                    presentCaptureFailure(CaptureError.scrollingRequiresSingleDisplay.localizedDescription)
+                } else {
+                    presentCaptureFailure("The scrolling capture selection is not valid.")
                 }
-                let preflight = await ScreenCaptureService.preflightScrollingCapture(rect: anchorRect)
-                guard !Task.isCancelled,
-                      scrollingPreparationID == preparationID,
-                      sessionTracker.state == .selecting
-                else {
-                    return
-                }
-                guard preflight == .ready else {
-                    finishSession(.selecting)
-                    if preflight == .multipleDisplays {
-                        presentCaptureFailure(CaptureError.scrollingRequiresSingleDisplay.localizedDescription)
-                    } else {
-                        presentCaptureFailure("The scrolling capture selection is not valid.")
-                    }
-                    return
-                }
-
-                sessionTracker.transition(to: .scrolling)
-                updateScrollingCaptureState(isActive: true)
-                scrollingOverlay.show(selectionRect: anchorRect) { [weak self] in
-                    self?.scrollingCaptureSession.stop()
-                }
-                let started = scrollingCaptureSession.start(rect: anchorRect) { [weak self] result in
-                    self?.finishScrollingCapture(result, anchorRect: anchorRect)
-                }
-                if !started {
-                    scrollingOverlay.hide()
-                    updateScrollingCaptureState(isActive: false)
-                    finishSession(.scrolling)
-                    presentCaptureFailure("Scrolling capture could not be started.")
-                }
+                return
+            }
+            guard startScrollingSession(rect: rect) else {
+                finishSession(.selecting)
+                presentCaptureFailure("Scrolling capture could not be started.")
+                return
+            }
+            scrollingOverlay.show(selectionRect: rect) { [weak self] in
+                self?.scrollingCaptureSession.stop()
             }
         }
     }
@@ -375,7 +402,17 @@ private extension CaptureManager {
             case .captureFailed:
                 UserErrorPresenter.show(
                     title: "Scrolling Capture Stopped",
-                    message: "Repeated frame failures stopped the session. OneShot kept the content captured so far.",
+                    message: "The next frame failed. OneShot kept the screenshot through the last good frame.",
+                )
+            case .alignmentLost:
+                UserErrorPresenter.show(
+                    title: "Scrolling Capture Lost Its Place",
+                    message: "OneShot kept the matching frames. Start there and scroll more slowly.",
+                )
+            case .displayChanged:
+                UserErrorPresenter.show(
+                    title: "Display Changed",
+                    message: "OneShot kept the content captured so far. Select the area again to continue.",
                 )
             case .userStopped, .cancelled:
                 break
@@ -571,12 +608,6 @@ private extension CaptureManager {
 
     func updateScrollingCaptureState(isActive: Bool) {
         onScrollingCaptureStateChange?(isActive)
-    }
-
-    func cancelScrollingPreparation() {
-        scrollingPreparationTask?.cancel()
-        scrollingPreparationTask = nil
-        scrollingPreparationID = nil
     }
 
     func beginSession(_ state: CaptureSessionState) -> Bool {

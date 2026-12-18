@@ -13,7 +13,7 @@ The settings window is organized into General, Capture, Output, Preview, Hotkeys
 
 ## Selection
 
-- `Show selection size` (default: on): Show the selection dimensions next to the cursor while selecting.
+- `Show selection size` (default: on): Show the output width and height in pixels next to the cursor. Selections spanning displays use the highest pixel density among them.
 - `Selection dimming` (default: `Full screen`): Choose how the overlay dims the screen (`Full screen` or `Selection only`).
 - `Selection color` (default: `#5151513F`): Selection-only fill color as RGBA hex (example: `#5151513F`). Used when `Selection dimming` is `Selection only`; the control is disabled for full-screen dimming. Six-digit values are treated as fully opaque.
 - `Selection visual cue` (default: `Disabled`): Visual cue shown when selection mode starts (`Red pulse` or `Disabled`).
@@ -30,6 +30,7 @@ The settings window is organized into General, Capture, Output, Preview, Hotkeys
 
 Notes:
 
+- Screenshots use Display P3 when any selected display supports it and sRGB otherwise. Saved PNGs and clipboard copies include the color profile.
 - Clipboard copies preserve the screenshot's full pixel resolution and display size in both PNG and TIFF formats, including Retina captures.
 - When `Copy to clipboard automatically` is off, only the `Default output` option `Copy to clipboard` will place images on the clipboard.
 - When `Default output` is `Copy to clipboard`, OneShot skips saving screenshots to disk and disables the screenshot filename prefix. If the clipboard changes during capture or the copy fails, you can retry the copy or discard the screenshot. You can still choose a save location for audio clips.

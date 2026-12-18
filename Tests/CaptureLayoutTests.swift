@@ -43,24 +43,60 @@ final class CaptureLayoutTests: XCTestCase {
         XCTAssertEqual(layout.placements[1].pixelRect, CGRect(x: 0, y: 200, width: 400, height: 240))
     }
 
-    func testLayoutMapsSharedFractionalEdgeOnce() throws {
-        let layout = try XCTUnwrap(CaptureLayout.make(inputs: [
-            CaptureLayoutInput(
-                pointRect: CGRect(x: 0, y: 0, width: 10.25, height: 10),
+    func testFractionalRetinaSelectionPreservesEveryColumnAcrossSeam() throws {
+        let image = try XCTUnwrap(try CaptureCompositor.composite([
+            CapturedPiece(
+                image: stripes(width: 21, height: 20),
+                pointRect: CGRect(x: -10.25, y: 0, width: 10.25, height: 10),
                 nativeScale: 2,
-                pixelSize: CGSize(width: 21, height: 20),
             ),
-            CaptureLayoutInput(
-                pointRect: CGRect(x: 10.25, y: 0, width: 9.75, height: 10),
+            CapturedPiece(
+                image: stripes(width: 20, height: 20),
+                pointRect: CGRect(x: 0, y: 0, width: 9.75, height: 10),
                 nativeScale: 2,
-                pixelSize: CGSize(width: 20, height: 20),
             ),
         ]))
 
-        let left = layout.placements[0].pixelRect
-        let right = layout.placements[1].pixelRect
-        XCTAssertEqual(left.maxX, right.minX)
-        XCTAssertEqual(right.maxX, layout.pixelSize.width)
+        XCTAssertEqual(image.width, 41)
+        let rep = NSBitmapImageRep(cgImage: image)
+        for column in 0 ..< image.width {
+            let sourceColumn = column < 21 ? column : column - 21
+            assertColor(rep.colorAt(x: column, y: 0), equals: sourceColumn.isMultiple(of: 2) ? .white : .black)
+        }
+    }
+
+    func testMixedScaleSelectionClipsPartOfEdgePixelWithoutStretchingRemainingPixels() throws {
+        let image = try XCTUnwrap(try CaptureCompositor.composite([
+            CapturedPiece(
+                image: stripes(width: 4, height: 3),
+                pointRect: CGRect(x: -3.5, y: 0.5, width: 3.5, height: 2),
+                nativeScale: 1,
+            ),
+            CapturedPiece(
+                image: stripes(width: 2, height: 4),
+                pointRect: CGRect(x: 0, y: 0.5, width: 1, height: 2),
+                nativeScale: 2,
+            ),
+        ]))
+
+        XCTAssertEqual(image.width, 9)
+        XCTAssertEqual(image.height, 4)
+        let rep = NSBitmapImageRep(cgImage: image)
+        for (column, source) in [0, 1, 1, 2, 2, 3, 3, 0, 1].enumerated() {
+            assertColor(rep.colorAt(x: column, y: 0), equals: source.isMultiple(of: 2) ? .white : .black)
+        }
+    }
+
+    func testLayoutRejectsUnexpectedDimensionsAndExcessiveCanvasSize() {
+        let input = CaptureLayoutInput(
+            pointRect: CGRect(x: 0, y: 0, width: 10, height: 10),
+            nativeScale: 2,
+            pixelSize: CGSize(width: 19, height: 20),
+        )
+        XCTAssertNil(CaptureLayout.make(inputs: [input]))
+        let bounds = CGRect(x: 0, y: 0, width: 5000, height: 5000)
+        XCTAssertFalse(CaptureLayout.exceedsCaptureLimit(rect: bounds, scale: 2))
+        XCTAssertTrue(CaptureLayout.exceedsCaptureLimit(rect: bounds.insetBy(dx: -1, dy: 0), scale: 2))
     }
 
     func testLayoutComposesThreeDisplaysWithoutChangingGlobalShape() throws {
@@ -180,6 +216,13 @@ final class CaptureLayoutTests: XCTestCase {
         let screen = CGRect(x: 0, y: 0, width: 100, height: 100)
 
         XCTAssertEqual(
+            ScrollingCapturePreflight.evaluate(
+                rect: CGRect(x: -1, y: 0, width: 20, height: 20),
+                screenFrames: [screen],
+            ),
+            .invalidSelection,
+        )
+        XCTAssertEqual(
             ScrollingCapturePreflight.evaluate(rect: .zero, screenFrames: [screen]),
             .invalidSelection,
         )
@@ -191,6 +234,23 @@ final class CaptureLayoutTests: XCTestCase {
             .invalidSelection,
         )
     }
+}
+
+private func stripes(width: Int, height: Int) throws -> CGImage {
+    let context = try XCTUnwrap(CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
+    ))
+    for column in 0 ..< width {
+        context.setFillColor((column.isMultiple(of: 2) ? NSColor.white : NSColor.black).cgColor)
+        context.fill(CGRect(x: column, y: 0, width: 1, height: height))
+    }
+    return try XCTUnwrap(context.makeImage())
 }
 
 private func solidImage(width: Int, height: Int, color: NSColor) -> CGImage {

@@ -13,7 +13,7 @@ final class SelectionOverlayStateTests: XCTestCase {
         state.start = CGPoint(x: 10.2, y: 20.6)
         state.current = CGPoint(x: 30.6, y: 50.2)
 
-        XCTAssertEqual(state.selectionSizeText, "20 x 30")
+        XCTAssertEqual(state.selectionSizeText, "21 x 31 px")
     }
 
     func testSelectionSizeTextHandlesReverseDrag() {
@@ -25,7 +25,30 @@ final class SelectionOverlayStateTests: XCTestCase {
         state.start = CGPoint(x: 80, y: 120)
         state.current = CGPoint(x: 30, y: 50)
 
-        XCTAssertEqual(state.selectionSizeText, "50 x 70")
+        XCTAssertEqual(state.selectionSizeText, "50 x 70 px")
+    }
+
+    func testSelectionFollowsHighestIntersectedScaleAndPreservesRetinaEdges() {
+        let state = SelectionOverlayState(
+            showSelectionCoordinates: true,
+            dimmingMode: .fullScreen,
+            selectionDimmingColor: .black,
+            displays: [
+                (CGRect(x: -100, y: 0, width: 100, height: 100), 1),
+                (CGRect(x: 0, y: 0, width: 100, height: 100), 2),
+            ],
+        )
+        state.start = CGPoint(x: 1.5, y: 2.5)
+        state.current = CGPoint(x: 41.5, y: 32.5)
+        XCTAssertEqual(state.rect, CGRect(x: 1.5, y: 2.5, width: 40, height: 30))
+        XCTAssertEqual(state.selectionSizeText, "80 x 60 px")
+
+        state.current = CGPoint(x: -10.25, y: 32.5)
+        XCTAssertEqual(state.rect?.minX, -10.5)
+        XCTAssertEqual(state.selectionSizeText, "24 x 60 px")
+
+        state.start = CGPoint(x: 0, y: 2)
+        XCTAssertEqual(state.selectionSizeText, "11 x 31 px")
     }
 
     func testSelectionSizeTextNilWithoutPoints() {

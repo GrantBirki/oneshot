@@ -76,6 +76,23 @@ final class PNGDataEncoderTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testClipboardTIFFPreservesWideGamutPixelsAndProfile() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let original = try makePixelFixture(colorSpace: space)
+        let png = try PNGDataEncoder.encode(cgImage: original, scale: 2)
+        try await ClipboardService.copy(pngData: png, to: pasteboard)
+
+        XCTAssertEqual(pasteboard.data(forType: .png), png)
+        let tiff = try XCTUnwrap(pasteboard.data(forType: .tiff))
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(tiff as CFData, nil))
+        let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        XCTAssertEqual(decoded.colorSpace?.name as String?, CGColorSpace.displayP3 as String)
+        XCTAssertEqual(try pixels(of: decoded, colorSpace: space), try pixels(of: original, colorSpace: space))
+    }
+
     private func makePixelFixture(colorSpace: CGColorSpace) throws -> CGImage {
         let context = try makePixelContext(width: 8, height: 4, colorSpace: colorSpace)
         let colors: [[CGFloat]] = [

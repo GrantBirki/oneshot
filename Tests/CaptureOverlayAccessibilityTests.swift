@@ -21,7 +21,7 @@ final class CaptureOverlayAccessibilityTests: XCTestCase {
         state.current = CGPoint(x: 110, y: 60)
         view.updateOverlay()
 
-        XCTAssertEqual(view.accessibilityValue() as? String, "100 x 50")
+        XCTAssertEqual(view.accessibilityValue() as? String, "100 x 50 px")
     }
 
     func testWindowCaptureOverlayExposesAccessibleInstructions() {

@@ -1,8 +1,9 @@
 import AppKit
 import ScreenCaptureKit
 
-struct ScrollingCaptureContext: @unchecked Sendable {
+struct DisplayCaptureContext: @unchecked Sendable {
     let filter: SCContentFilter
+    let region: DisplayCaptureRegion
     let configuration: SCStreamConfiguration
 }
 
@@ -11,6 +12,14 @@ enum ScreenCaptureService {
         let frame: CGRect
         let displayID: CGDirectDisplayID
         let captureRect: CGRect
+        let scale: CGFloat
+        let isWideGamut: Bool
+    }
+
+    @MainActor
+    static func exceedsCaptureLimit(rect: CGRect) -> Bool {
+        let scale = screenTargets(intersecting: rect).map(\.scale).max() ?? 1
+        return CaptureLayout.exceedsCaptureLimit(rect: rect, scale: scale)
     }
 
     static func captureFullScreen() async -> CGImage? {
@@ -26,7 +35,10 @@ enum ScreenCaptureService {
         guard !rect.isNull, !rect.isEmpty else { return nil }
 
         let targets = await screenTargets(intersecting: rect)
-        guard !targets.isEmpty else { return nil }
+        guard let scale = targets.map(\.scale).max(),
+              !CaptureLayout.exceedsCaptureLimit(rect: rect, scale: scale),
+              targets.reduce(CGRect.null, { $0.union($1.captureRect) }) == rect
+        else { return nil }
 
         guard let content = await shareableContent() else { return nil }
         let displaysByID = scDisplaysByID(in: content)
@@ -41,19 +53,19 @@ enum ScreenCaptureService {
 
         var pieces: [CapturedPiece] = []
 
+        let isWideGamut = targets.contains(where: \.isWideGamut)
         for target in targets {
-            guard let display = displaysByID[target.displayID] else { continue }
-            if let piece = await captureDisplay(
-                display: display,
-                screenFrame: target.frame,
-                captureRect: target.captureRect,
-                excludedWindows: excludedWindows,
-            ) {
-                pieces.append(piece)
-            }
+            guard let display = displaysByID[target.displayID],
+                  let piece = await captureDisplay(
+                      display: display,
+                      target: target,
+                      excludedWindows: excludedWindows,
+                      isWideGamut: isWideGamut,
+                  )
+            else { return nil }
+            pieces.append(piece)
         }
 
-        guard pieces.count == targets.count else { return nil }
         if pieces.count == 1 {
             return pieces[0].image
         }
@@ -67,6 +79,9 @@ enum ScreenCaptureService {
         else { return nil }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let scale = max(CGFloat(filter.pointPixelScale), 1)
+        let windowFrame = window.frame
+        let isWideGamut = await MainActor.run { CaptureColorSpace.isWideGamut(windowFrame: windowFrame) }
+        guard !CaptureLayout.exceedsCaptureLimit(rect: filter.contentRect, scale: scale) else { return nil }
         let size = filter.contentRect.size
         let width = max(1, Int((size.width * scale).rounded()))
         let height = max(1, Int((size.height * scale).rounded()))
@@ -74,11 +89,13 @@ enum ScreenCaptureService {
         let config = SCStreamConfiguration()
         config.width = width
         config.height = height
-        config.colorSpaceName = CGColorSpace.sRGB
+        config.captureResolution = .best
+        config.colorSpaceName = CaptureColorSpace.name(isWideGamut: isWideGamut)
         config.showsCursor = false
 
         do {
-            return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            return image.width == width && image.height == height ? image : nil
         } catch {
             AppLog.capture.error(
                 "ScreenCaptureKit window capture failed: \(String(describing: error), privacy: .public)",
@@ -87,51 +104,24 @@ enum ScreenCaptureService {
         }
     }
 
-    static func captureScrolling(rect: CGRect) async -> CGImage? {
-        guard let context = await makeScrollingCaptureContext(rect: rect) else { return nil }
-        return await captureScrolling(context: context)
+    @MainActor
+    static func preflightScrollingCapture(rect: CGRect) -> ScrollingCapturePreflightResult {
+        ScrollingCapturePreflight.evaluate(rect: rect, screenFrames: NSScreen.screens.map(\.frame))
     }
 
-    static func preflightScrollingCapture(rect: CGRect) async -> ScrollingCapturePreflightResult {
-        let screenFrames = await MainActor.run {
-            NSScreen.screens.map(\.frame)
-        }
-        return ScrollingCapturePreflight.evaluate(rect: rect, screenFrames: screenFrames)
-    }
-
-    static func makeScrollingCaptureContext(rect: CGRect) async -> ScrollingCaptureContext? {
-        guard await preflightScrollingCapture(rect: rect) == .ready else { return nil }
-        guard let screenTarget = await screenTarget(containing: rect) else { return nil }
+    static func makeScrollingCaptureContext(rect: CGRect) async -> DisplayCaptureContext? {
+        let targets = await screenTargets(intersecting: rect)
+        guard targets.count == 1, let screenTarget = targets.first, screenTarget.captureRect == rect
+        else { return nil }
         guard let content = await shareableContent(),
               let display = scDisplay(for: screenTarget.displayID, in: content)
         else { return nil }
-        let currentApp = currentApplication(in: content)
-
-        let clampedRect = rect.intersection(screenTarget.frame)
-        guard !clampedRect.isNull, !clampedRect.isEmpty else { return nil }
-        let integralRect = clampedRect.integral
-        let adjustedRect = ScreenCaptureCoordinateConverter.adjustedRect(
-            for: integralRect,
-            screenFrame: screenTarget.frame,
-        )
-
-        let excludedApps = currentApp.map { [$0] } ?? []
-        let filter = SCContentFilter(display: display, excludingApplications: excludedApps, exceptingWindows: [])
-        let scale = max(CGFloat(filter.pointPixelScale), 1)
-        let width = max(1, Int((adjustedRect.width * scale).rounded(.up)))
-        let height = max(1, Int((adjustedRect.height * scale).rounded(.up)))
-
-        let config = SCStreamConfiguration()
-        config.sourceRect = adjustedRect
-        config.width = width
-        config.height = height
-        config.colorSpaceName = CGColorSpace.sRGB
-        config.showsCursor = false
-
-        return ScrollingCaptureContext(filter: filter, configuration: config)
+        guard let currentApp = currentApplication(in: content) else { return nil }
+        let filter = SCContentFilter(display: display, excludingApplications: [currentApp], exceptingWindows: [])
+        return context(for: screenTarget, filter: filter, isWideGamut: screenTarget.isWideGamut)
     }
 
-    static func captureScrolling(context: ScrollingCaptureContext) async -> CGImage? {
+    static func captureFrame(context: DisplayCaptureContext) async -> CGImage? {
         let signpostID = AppSignpost.begin("ScreenCaptureKit frame capture")
         do {
             let image = try await SCScreenshotManager.captureImage(
@@ -139,11 +129,11 @@ enum ScreenCaptureService {
                 configuration: context.configuration,
             )
             AppSignpost.end("ScreenCaptureKit frame capture", id: signpostID)
-            return image
+            return context.region.croppedImage(image)
         } catch {
             AppSignpost.end("ScreenCaptureKit frame capture", id: signpostID)
             AppLog.capture.error(
-                "ScreenCaptureKit scrolling capture failed: \(String(describing: error), privacy: .public)",
+                "ScreenCaptureKit display capture failed: \(String(describing: error), privacy: .public)",
             )
             return nil
         }
@@ -151,87 +141,62 @@ enum ScreenCaptureService {
 }
 
 private extension ScreenCaptureService {
-    private static func screenTargets(intersecting rect: CGRect) async -> [ScreenCaptureTarget] {
-        await MainActor.run {
-            let screens = NSScreen.screens
-            guard !screens.isEmpty else { return [] }
-            let displayKey = NSDeviceDescriptionKey("NSScreenNumber")
-            return screens.compactMap { screen in
-                guard let displayID = screen.deviceDescription[displayKey] as? CGDirectDisplayID else {
-                    return nil
-                }
-                let intersection = rect.intersection(screen.frame)
-                guard !intersection.isNull, !intersection.isEmpty else { return nil }
-                return ScreenCaptureTarget(
-                    frame: screen.frame,
-                    displayID: displayID,
-                    captureRect: intersection,
-                )
-            }
+    @MainActor
+    private static func screenTargets(intersecting rect: CGRect) -> [ScreenCaptureTarget] {
+        let displayKey = NSDeviceDescriptionKey("NSScreenNumber")
+        var targets: [ScreenCaptureTarget] = []
+        for screen in NSScreen.screens {
+            let intersection = rect.intersection(screen.frame)
+            guard !intersection.isNull, !intersection.isEmpty else { continue }
+            guard let displayID = screen.deviceDescription[displayKey] as? CGDirectDisplayID else { return [] }
+            targets.append(ScreenCaptureTarget(
+                frame: screen.frame,
+                displayID: displayID,
+                captureRect: intersection,
+                scale: screen.backingScaleFactor,
+                isWideGamut: screen.canRepresent(.p3),
+            ))
         }
+        return targets
+    }
+
+    private static func context(
+        for target: ScreenCaptureTarget,
+        filter: SCContentFilter,
+        isWideGamut: Bool,
+    ) -> DisplayCaptureContext? {
+        let scale = CGFloat(filter.pointPixelScale)
+        guard scale == target.scale else { return nil }
+        let region = DisplayCaptureRegion(rect: target.captureRect, screenFrame: target.frame, scale: scale)
+        guard CGRect(origin: .zero, size: target.frame.size).contains(region.sourceRect),
+              !CaptureLayout.exceedsCaptureLimit(rect: region.sourceRect, scale: scale)
+        else { return nil }
+        let config = SCStreamConfiguration()
+        config.sourceRect = region.sourceRect
+        config.width = region.width
+        config.height = region.height
+        config.captureResolution = .best
+        config.colorSpaceName = CaptureColorSpace.name(isWideGamut: isWideGamut)
+        config.showsCursor = false
+        return DisplayCaptureContext(filter: filter, region: region, configuration: config)
     }
 
     private static func captureDisplay(
         display: SCDisplay,
-        screenFrame: CGRect,
-        captureRect: CGRect,
+        target: ScreenCaptureTarget,
         excludedWindows: [SCWindow],
+        isWideGamut: Bool,
     ) async -> CapturedPiece? {
-        let adjustedRect = ScreenCaptureCoordinateConverter.adjustedRect(for: captureRect, screenFrame: screenFrame)
-        guard adjustedRect.width > 0, adjustedRect.height > 0 else { return nil }
-
         let filter = if excludedWindows.isEmpty {
             SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
         } else {
             SCContentFilter(display: display, excludingWindows: excludedWindows)
         }
 
-        let scale = max(CGFloat(filter.pointPixelScale), 1)
-        let width = max(1, Int((adjustedRect.width * scale).rounded(.up)))
-        let height = max(1, Int((adjustedRect.height * scale).rounded(.up)))
-
-        let config = SCStreamConfiguration()
-        config.sourceRect = adjustedRect
-        config.width = width
-        config.height = height
-        config.colorSpaceName = CGColorSpace.sRGB
-        config.showsCursor = false
-
-        do {
-            let image = try await SCScreenshotManager.captureImage(
-                contentFilter: filter,
-                configuration: config,
-            )
-            return CapturedPiece(image: image, pointRect: captureRect, nativeScale: scale)
-        } catch {
-            AppLog.capture.error(
-                "ScreenCaptureKit display capture failed: \(String(describing: error), privacy: .public)",
-            )
-            return nil
-        }
-    }
-
-    private static func screenTarget(containing rect: CGRect) async -> ScreenCaptureTarget? {
-        await MainActor.run {
-            let screens = NSScreen.screens
-            guard !screens.isEmpty else { return nil }
-            let center = CGPoint(x: rect.midX, y: rect.midY)
-            let candidate = screens.first(where: { $0.frame.contains(center) })
-                ?? screens.max(by: { intersectionArea(rect, $0.frame) < intersectionArea(rect, $1.frame) })
-            let displayKey = NSDeviceDescriptionKey("NSScreenNumber")
-            guard let screen = candidate,
-                  let displayID = screen.deviceDescription[displayKey] as? CGDirectDisplayID
-            else {
-                return nil
-            }
-            return ScreenCaptureTarget(frame: screen.frame, displayID: displayID, captureRect: rect)
-        }
-    }
-
-    private static func intersectionArea(_ rect: CGRect, _ frame: CGRect) -> CGFloat {
-        let intersection = rect.intersection(frame)
-        guard !intersection.isNull else { return 0 }
-        return intersection.width * intersection.height
+        guard let context = context(for: target, filter: filter, isWideGamut: isWideGamut),
+              let image = await captureFrame(context: context)
+        else { return nil }
+        return CapturedPiece(image: image, pointRect: target.captureRect, nativeScale: target.scale)
     }
 
     private static func shareableContent() async -> SCShareableContent? {

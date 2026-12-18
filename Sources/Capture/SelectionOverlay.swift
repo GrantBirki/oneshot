@@ -40,6 +40,7 @@ final class SelectionOverlayController {
             showSelectionCoordinates: showSelectionCoordinates,
             dimmingMode: dimmingMode,
             selectionDimmingColor: selectionDimmingColor,
+            displays: screens.map { ($0.frame, $0.backingScaleFactor) },
         )
         let refreshViews: () -> Void = { [weak self] in
             guard let self else { return }
