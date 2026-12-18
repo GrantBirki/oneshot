@@ -20,7 +20,7 @@ final class OutputCoordinatorSnapshotTests: XCTestCase {
         let coordinator = OutputCoordinator(
             settings: settings,
             dateProvider: { Date(timeIntervalSince1970: 0) },
-            clipboardCopy: { _ in },
+            clipboardCopy: { _, _ in },
         )
 
         let id = await coordinator.begin(pngData: makeSnapshotTestPNGData(), scheduleSave: false)

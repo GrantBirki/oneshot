@@ -51,6 +51,29 @@ final class AudioPanelTests: XCTestCase {
         XCTAssertEqual(actions, [.record, .play, .pausePlayback, .retry, .saveAs])
     }
 
+    func testCanCancelPermissionAndReviewOrDiscardAnInterruptedTake() throws {
+        let panel = AudioPanel()
+        let buttons = try XCTUnwrap(panel.contentView).subviews.compactMap { $0 as? NSButton }
+        var actions: [AudioPanelAction] = []
+        panel.onAction = { actions.append($0) }
+        panel.update(AudioPanelState(phase: .starting))
+        let close = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Close" })
+        XCTAssertFalse(close.isHidden)
+        close.performClick(nil)
+
+        let discard = try XCTUnwrap(buttons.first { $0.accessibilityLabel() == "Discard recording" })
+        for phase in [AudioPanelState.Phase.interrupted, .readFailed, .cleanupFailed] {
+            panel.update(AudioPanelState(phase: phase, message: "An unfinished recording"))
+            let title = phase == .interrupted ? "Review" : "Retry"
+            let retry = try XCTUnwrap(buttons.first { $0.title == title })
+            XCTAssertFalse(retry.isHidden)
+            XCTAssertEqual(discard.isHidden, phase == .cleanupFailed)
+            XCTAssertFalse(buttons.contains { $0.title == "Save As…" && !$0.isHidden })
+            retry.performClick(nil)
+        }
+        XCTAssertEqual(actions, [.close, .retry, .retry, .retry])
+    }
+
     func testRecordButtonStaysInPlaceAndStopsActiveOrPausedRecording() throws {
         let panel = AudioPanel()
         defer { panel.close() }

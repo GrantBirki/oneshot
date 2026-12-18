@@ -21,17 +21,37 @@ final class ScrollingStitcherTests: XCTestCase {
         var calculator = VisionScrollingOffsetCalculator(maxRegistrationDimension: 150)
 
         let firstOffset = try XCTUnwrap(calculator.offset(from: second, to: first))
+        calculator.finishRegistration(accepted: true)
         let retainedImages = calculator.retainedImagesDuringOffset(from: third, to: second)
         let projectedBytes = calculator.projectedAdditionalBytesForOffset(from: third, to: second)
         let secondOffset = try XCTUnwrap(calculator.offset(from: third, to: second))
+        calculator.finishRegistration(accepted: false)
 
         XCTAssertEqual(firstOffset.vertical, 24, accuracy: 3)
         XCTAssertEqual(secondOffset.vertical, 24, accuracy: 3)
         XCTAssertEqual(retainedImages.count, 2)
         XCTAssertEqual(projectedBytes, 72000)
         XCTAssertEqual(calculator.retainedImagesForMemoryAccounting.count, 2)
+        XCTAssertTrue(calculator.retainedImagesForMemoryAccounting.first === second)
+        XCTAssertTrue(calculator.retainedImagesForMemoryAccounting.last === retainedImages.last)
         calculator.reset()
         XCTAssertTrue(calculator.retainedImagesForMemoryAccounting.isEmpty)
+    }
+
+    func testStationaryFramesLeaveRoomForTheNextScroll() async {
+        // Room for the accepted frame, incoming frame and output, but no extra full-size frame.
+        let stitcher = ScrollingStitcher(maxWorkingSetBytes: 1_100_000)
+        let first = makeTexturedImage(width: 320, height: 240)
+        await stitcher.start(with: first)
+
+        for _ in 0 ..< 2 {
+            let status = await stitcher.add(makeTexturedImage(width: 320, height: 240))
+            XCTAssertEqual(status, .ignored(.noMovement))
+        }
+
+        let scrolled = translatedImage(first, horizontal: 0, vertical: 18)
+        let status = await stitcher.add(scrolled)
+        XCTAssertEqual(status, .accepted)
     }
 
     func testVisionRegistrationProjectsOnlyDownscaledBitmapBytes() {

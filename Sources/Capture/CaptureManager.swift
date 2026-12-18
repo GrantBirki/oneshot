@@ -67,6 +67,7 @@ final class CaptureManager {
     private var scrollingPreparationID: UUID?
     private var captureTask: Task<Void, Never>?
     private var activeOutputID: UUID?
+    private var clipboardChangeCount = 0
 
     var onScrollingCaptureStateChange: ((Bool) -> Void)?
 
@@ -78,8 +79,9 @@ final class CaptureManager {
         self.settings = settings
         previewController = PreviewController()
         outputCoordinator = OutputCoordinator(settings: settings)
-        outputCoordinator.setScheduledSaveFailureHandler { [weak previewController] _, error in
-            previewController?.showRecovery(for: error)
+        outputCoordinator.setScheduledSaveFailureHandler { [weak self] id, error in
+            guard let self, activeOutputID == id else { return }
+            previewController.showRecovery(for: error)
         }
         outputCoordinator.setSaveHandler { [weak self] id, _ in
             guard let self, activeOutputID == id else { return }
@@ -168,6 +170,7 @@ final class CaptureManager {
             return true
         } catch {
             previewController.cancelTermination()
+            previewController.restoreAfterCapture()
             previewController.showRecovery(for: error)
             return false
         }
@@ -197,9 +200,10 @@ private extension CaptureManager {
             return
         }
 
+        clipboardChangeCount = NSPasteboard.general.changeCount
         preparationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let canProceed = await previewController.resolveForReplacement()
+            let canProceed = await previewController.prepareForCapture()
             preparationTask = nil
             guard canProceed, !Task.isCancelled else { return }
             operation()
@@ -345,11 +349,11 @@ private extension CaptureManager {
     func finishScrollingCapture(_ result: ScrollingCaptureResult, anchorRect: CGRect) {
         scrollingOverlay.hide()
         updateScrollingCaptureState(isActive: false)
-        finishSession(.scrolling)
-
-        guard result.reason != .cancelled else { return }
-        guard let image = result.image else {
-            presentCaptureFailure("OneShot could not capture any scrolling content.")
+        guard result.reason != .cancelled, let image = result.image else {
+            finishSession(.scrolling)
+            if result.reason != .cancelled {
+                presentCaptureFailure("OneShot could not capture any scrolling content.")
+            }
             return
         }
 
@@ -387,6 +391,7 @@ private extension CaptureManager {
             let heightScale = displaySize.height > 0 ? CGFloat(image.height) / displaySize.height : 1
             let scale = max(widthScale, heightScale, 1)
             let pngData = try await PNGDataEncoder.encodeAsync(cgImage: image, scale: scale)
+            guard !Task.isCancelled, await previewController.resolveForReplacement() else { return }
             let captured = CapturedImage(cgImage: image, displaySize: displaySize, pngData: pngData)
             ScreenshotSoundPlayer.play(
                 sound: settings.shutterSound,
@@ -409,6 +414,7 @@ private extension CaptureManager {
         let saveID = await outputCoordinator.begin(
             pngData: captured.pngData,
             scheduleSave: PreviewSaveScheduler.shouldScheduleSave(previewTimeout: previewTimeout),
+            clipboardChangeCount: clipboardChangeCount,
         )
         activeOutputID = saveID
         let request = makePreviewRequest(
@@ -427,7 +433,9 @@ private extension CaptureManager {
     func handleCaptureWithoutPreview(_ captured: CapturedImage, anchorRect: CGRect?) async {
         switch settings.previewDisabledOutputBehavior {
         case .saveToDisk:
-            let saveID = await outputCoordinator.begin(pngData: captured.pngData, scheduleSave: false)
+            let saveID = await outputCoordinator.begin(
+                pngData: captured.pngData, scheduleSave: false, clipboardChangeCount: clipboardChangeCount,
+            )
             activeOutputID = saveID
             do {
                 _ = try await outputCoordinator.saveAndFinish(id: saveID)
@@ -445,10 +453,15 @@ private extension CaptureManager {
                 previewController.showRecovery(for: error)
             }
         case .clipboardOnly:
-            do {
-                try await outputCoordinator.copy(pngData: captured.pngData)
-            } catch {
-                presentCaptureFailure("OneShot could not copy the screenshot to the clipboard.")
+            await outputCoordinator.copyClipboardOnly(
+                pngData: captured.pngData, changeCount: clipboardChangeCount,
+            ) { error in
+                let alert = NSAlert()
+                alert.messageText = error.localizedDescription
+                alert.informativeText = "Copy this screenshot to replace the current clipboard, or discard it."
+                alert.addButton(withTitle: "Copy Screenshot")
+                alert.addButton(withTitle: "Discard Screenshot").hasDestructiveAction = true
+                return alert.runModal() == .alertFirstButtonReturn
             }
         }
     }
@@ -511,20 +524,12 @@ private extension CaptureManager {
                 let result = try await outputCoordinator.finalize(id: saveID)
                 NSWorkspace.shared.activateFileViewerSelecting([result.url])
             },
-            onDismissSaved: { [weak self] in
+            onDismiss: { [weak self] in
                 guard let self else { return }
                 await outputCoordinator.finish(id: saveID)
                 clearActiveOutput(id: saveID)
             },
-            onReplace: { [weak self] in
-                guard let self else { return }
-                switch replacementBehavior {
-                case .saveImmediately:
-                    try await saveAndComplete(id: saveID)
-                case .discard:
-                    try await discardAndComplete(id: saveID)
-                }
-            },
+            replacementBehavior: replacementBehavior,
             onAutoDismiss: autoDismissAction,
             anchorRect: anchorRect,
         )
@@ -584,6 +589,7 @@ private extension CaptureManager {
 
     func finishSession(_ state: CaptureSessionState) {
         sessionTracker.finish(state)
+        previewController.restoreAfterCapture()
     }
 
     func rejectConcurrentCapture() {

@@ -40,7 +40,7 @@ final class PreviewDragPayload: NSObject, NSFilePromiseProviderDelegate {
         completionHandler: @escaping (Error?) -> Void,
     ) {
         do {
-            _ = try FileSaveService.save(pngData: pngData, toFile: destinationURL)
+            _ = try FileSaveService.save(pngData: pngData, toFile: destinationURL, replaceExisting: false)
             completionHandler(nil)
         } catch {
             AppLog.preview.error("Failed to write promised preview file: \(String(describing: error), privacy: .private)")

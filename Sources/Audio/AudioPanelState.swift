@@ -12,6 +12,7 @@ enum AudioPanelAction: Hashable {
 struct AudioPanelState {
     enum Phase: Equatable {
         case ready, starting, recording, paused, review, playing, scrubbing(resumePlayback: Bool), busy
+        case interrupted, readFailed, cleanupFailed
     }
 
     var phase: Phase = .ready
@@ -38,7 +39,7 @@ struct AudioPanelState {
     var isReviewing: Bool {
         switch phase {
         case .review, .playing, .scrubbing: true
-        case .ready, .starting, .recording, .paused, .busy: false
+        default: false
         }
     }
 
@@ -52,7 +53,7 @@ struct AudioPanelState {
         case .recording: .pause
         case .paused: .resume
         case .playing, .review: playbackAction
-        case .ready, .starting, .busy, .scrubbing: nil
+        default: nil
         }
     }
 

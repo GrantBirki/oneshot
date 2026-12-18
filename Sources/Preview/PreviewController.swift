@@ -21,8 +21,8 @@ struct PreviewRequest {
     let onSaveAs: Action
     let onCopy: Action
     let onReveal: Action
-    let onDismissSaved: Action
-    let onReplace: Action
+    let onDismiss: Action
+    let replacementBehavior: PreviewReplacementBehavior
     let onAutoDismiss: Action?
     let anchorRect: CGRect?
 }
@@ -72,10 +72,9 @@ final class PreviewController {
     private var dismissTask: Task<Void, Never>?
     private var graceTask: Task<Void, Never>?
     private var actionTask: Task<Void, Never>?
-    private var replaceAction: PreviewRequest.Action?
-    private var saveAction: PreviewRequest.Action?
-    private var revealAction: PreviewRequest.Action?
-    private var dismissSavedAction: PreviewRequest.Action?
+    private var request: PreviewRequest?
+    private var isSuspended = false
+    private var autoDismissTimeout: TimeInterval?
     private var autoDismissAction: PreviewRequest.Action?
     private var autoDismissGate = PreviewAutoDismissGate()
     private let sleeper: Sleep
@@ -118,16 +117,14 @@ final class PreviewController {
         panel.show(on: PreviewPanel.screen(for: request.anchorRect))
         panel.setSavedState(false)
         self.panel = panel
-        replaceAction = request.onReplace
-        saveAction = request.onSave
-        revealAction = request.onReveal
-        dismissSavedAction = request.onDismissSaved
+        self.request = request
         autoDismissAction = request.onAutoDismiss
         if isTerminating {
             panel.setBusy(true)
         }
 
         if let timeout = request.timeout, timeout >= 0 {
+            autoDismissTimeout = timeout
             scheduleAutoDismiss(after: timeout)
         }
         return true
@@ -139,10 +136,8 @@ final class PreviewController {
         autoDismissGate.reset()
         panel?.close()
         panel = nil
-        replaceAction = nil
-        saveAction = nil
-        revealAction = nil
-        dismissSavedAction = nil
+        isSuspended = false
+        request = nil
         isPerformingAction = false
     }
 
@@ -170,9 +165,31 @@ final class PreviewController {
         actionTask?.cancel()
     }
 
+    func prepareForCapture() async -> Bool {
+        guard !isPerformingAction, !isTerminating, !isSuspended else { return false }
+        guard let panel, request?.replacementBehavior == .discard else { return await resolveForReplacement() }
+
+        // A cancelled selection or failed capture must leave the previous image available.
+        isSuspended = true
+        cancelDismissTasks(keepingTimeout: true)
+        panel.orderOut(nil)
+        return true
+    }
+
+    func restoreAfterCapture() {
+        guard isSuspended else { return }
+        isSuspended = false
+        panel?.orderFrontRegardless()
+        if let autoDismissTimeout {
+            scheduleAutoDismiss(after: autoDismissTimeout)
+        }
+    }
+
     func resolveForReplacement() async -> Bool {
         guard !isPerformingAction else { return false }
-        guard panel != nil, let replaceAction else { return true }
+        guard let request else { return true }
+        // Replacement discards only the pending preview. Only Trash deletes a saved file.
+        let replaceAction = request.replacementBehavior == .discard ? request.onDismiss : request.onSave
         isPerformingAction = true
         panel?.setBusy(true)
         var didReplace = false
@@ -197,7 +214,7 @@ final class PreviewController {
         dismissOnSuccess: Bool = true,
         successMessage: String? = nil,
     ) {
-        guard let action = retryAction ?? saveAction else { return }
+        guard let action = retryAction ?? request?.onSave else { return }
         cancelDismissTasks()
         panel?.showRecovery(message: userMessage(for: error)) { [weak self] in
             self?.perform(
@@ -222,7 +239,7 @@ final class PreviewController {
         successMessage: String? = nil,
         preserveRecoveryOnSuccess: Bool = false,
     ) {
-        guard !isPerformingAction, !isTerminating else { return }
+        guard !isPerformingAction, !isTerminating, !isSuspended else { return }
         isPerformingAction = true
         panel?.setBusy(true)
         actionTask = Task { @MainActor [weak self] in
@@ -242,15 +259,12 @@ final class PreviewController {
             } catch is PreviewActionCancelled {
                 return
             } catch {
-                if error is PreviewOpenError,
-                   let revealAction,
-                   let dismissSavedAction
-                {
+                if error is PreviewOpenError, let request {
                     showOpenRecovery(
                         for: error,
                         retryAction: action,
-                        revealAction: revealAction,
-                        dismissAction: dismissSavedAction,
+                        revealAction: request.onReveal,
+                        dismissAction: request.onDismiss,
                     )
                 } else {
                     showRecovery(
@@ -361,7 +375,10 @@ final class PreviewController {
         perform(autoDismissAction, dismissOnSuccess: true)
     }
 
-    private func cancelDismissTasks() {
+    private func cancelDismissTasks(keepingTimeout: Bool = false) {
+        if !keepingTimeout {
+            autoDismissTimeout = nil
+        }
         dismissTask?.cancel()
         dismissTask = nil
         graceTask?.cancel()

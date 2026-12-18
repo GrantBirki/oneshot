@@ -9,6 +9,8 @@ final class AudioCaptureWriterTests: XCTestCase {
                 let recording = try AudioRecordingFile()
                 let buffer = try stereoBuffer(rate: rate, interleaved: interleaved)
                 let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+                let attributes = try FileManager.default.attributesOfItem(atPath: recording.url.path)
+                XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
                 writer.append(buffer.audioBufferList, at: timestamp(0))
                 writer.append(buffer.audioBufferList, at: timestamp(2))
                 XCTAssertEqual(writer.takePeak(), 1.5)

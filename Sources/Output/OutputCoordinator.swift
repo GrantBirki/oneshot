@@ -101,7 +101,7 @@ actor OutputStore {
         case let .file(url):
             guard let output = outputs[id] else { throw .missingOutput }
             do {
-                let saved = try FileSaveService.save(pngData: output.pngData, toFile: url)
+                let saved = try FileSaveService.save(pngData: output.pngData, toFile: url, replaceExisting: true)
                 result = SavedOutput(id: id, url: saved, wasAlreadySaved: false)
             } catch {
                 throw .saveFailed(String(describing: error))
@@ -159,7 +159,7 @@ actor OutputStore {
 
 @MainActor
 final class OutputCoordinator {
-    typealias ClipboardCopy = @MainActor @Sendable (Data) async throws -> Void
+    typealias ClipboardCopy = @MainActor @Sendable (Data, Int?) async throws -> Void
     typealias Sleep = @Sendable (Duration) async throws -> Void
 
     private let settings: SettingsStore
@@ -174,7 +174,9 @@ final class OutputCoordinator {
     init(
         settings: SettingsStore,
         dateProvider: @escaping @Sendable () -> Date = Date.init,
-        clipboardCopy: @escaping ClipboardCopy = { try await ClipboardService.copy(pngData: $0) },
+        clipboardCopy: @escaping ClipboardCopy = { data, count in
+            try await ClipboardService.copy(pngData: data, expectedChangeCount: count)
+        },
         sleeper: @escaping Sleep = { duration in try await Task.sleep(for: duration) },
         onSave: ((UUID, URL) -> Void)? = nil,
         onScheduledSaveFailure: ((UUID, OutputError) -> Void)? = nil,
@@ -189,14 +191,14 @@ final class OutputCoordinator {
         self.store = store
     }
 
-    func begin(pngData: Data, scheduleSave: Bool = true) async -> UUID {
+    func begin(pngData: Data, scheduleSave: Bool = true, clipboardChangeCount: Int? = nil) async -> UUID {
         let snapshot = OutputSettingsSnapshot(settings: settings)
         let id = UUID()
         await store.insert(id: id, pngData: pngData, snapshot: snapshot)
 
         if snapshot.autoCopyToClipboard {
             do {
-                try await clipboardCopy(pngData)
+                try await clipboardCopy(pngData, clipboardChangeCount)
             } catch {
                 AppLog.output.error("Failed to copy screenshot to the clipboard: \(String(describing: error), privacy: .private)")
                 AccessibilityAnnouncer.announce("Screenshot could not be copied to the clipboard")
@@ -252,12 +254,23 @@ final class OutputCoordinator {
     }
 
     func copy(id: UUID) async throws {
+        let changeCount = NSPasteboard.general.changeCount
         let data = try await store.pngData(id: id)
-        try await clipboardCopy(data)
+        try await clipboardCopy(data, changeCount)
     }
 
-    func copy(pngData: Data) async throws {
-        try await clipboardCopy(pngData)
+    func copyClipboardOnly(pngData: Data, changeCount: Int, shouldRetry: (Error) -> Bool) async {
+        var expected: Int? = changeCount
+        while !Task.isCancelled {
+            do {
+                try await clipboardCopy(pngData, expected)
+                return
+            } catch {
+                guard !Task.isCancelled, shouldRetry(error) else { return }
+                // The user explicitly chose to replace the current clipboard. Guard the new copy too.
+                expected = nil
+            }
+        }
     }
 
     func discard(id: UUID) async throws(OutputError) {

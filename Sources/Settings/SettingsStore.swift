@@ -85,6 +85,9 @@ final class SettingsStore: ObservableObject {
               let identifier = try? SaveDirectory.identifier(for: url),
               FileManager.default.isWritableFile(atPath: url.path)
         else {
+            // Keep the last path as a suggestion, but never silently save there after a rejected change.
+            customFolderID = nil
+            defaults.removeObject(forKey: Keys.customFolderID)
             return false
         }
         customFolderID = identifier

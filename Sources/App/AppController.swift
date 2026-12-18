@@ -62,6 +62,9 @@ final class AppController {
         menuBarController.start()
         observeSettings()
         maybeShowSettingsOnLaunch()
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            audioController.recoverInterruptedRecordings()
+        }
     }
 
     func showSettings() {

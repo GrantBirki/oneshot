@@ -35,7 +35,7 @@ final class OutputCoordinatorTests: XCTestCase {
         let coordinator = OutputCoordinator(
             settings: settings,
             dateProvider: { Date(timeIntervalSince1970: 0) },
-            clipboardCopy: { _ in },
+            clipboardCopy: { _, _ in },
         )
         let pngData = makeTestPNGData()
 
@@ -56,17 +56,17 @@ final class OutputCoordinatorTests: XCTestCase {
     func testDiscardDeletesPreviouslySavedFileButDoesNotTouchClipboard() async throws {
         let settings = makeSettings()
         settings.autoCopyToClipboard = true
-        var clipboardWrites = 0
+        var clipboardWrites: [Int?] = []
         let coordinator = OutputCoordinator(
             settings: settings,
-            clipboardCopy: { _ in clipboardWrites += 1 },
+            clipboardCopy: { _, count in clipboardWrites.append(count) },
         )
 
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false, clipboardChangeCount: 42)
         let result = try await coordinator.finalize(id: id)
         try await coordinator.discard(id: id)
 
-        XCTAssertEqual(clipboardWrites, 1)
+        XCTAssertEqual(clipboardWrites, [42])
         XCTAssertFalse(FileManager.default.fileExists(atPath: result.url.path))
         let pendingAfterDiscard = await coordinator.pendingOutputCountForTesting()
         XCTAssertEqual(pendingAfterDiscard, 0)
@@ -137,7 +137,7 @@ final class OutputCoordinatorTests: XCTestCase {
         var clipboardWrites = 0
         let coordinator = OutputCoordinator(
             settings: settings,
-            clipboardCopy: { _ in clipboardWrites += 1 },
+            clipboardCopy: { _, _ in clipboardWrites += 1 },
         )
 
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
@@ -155,7 +155,7 @@ final class OutputCoordinatorTests: XCTestCase {
         try Data("data".utf8).write(to: invalidDirectory)
         let coordinator = OutputCoordinator(
             settings: settings,
-            clipboardCopy: { _ in },
+            clipboardCopy: { _, _ in },
         )
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
 
@@ -182,7 +182,7 @@ final class OutputCoordinatorTests: XCTestCase {
     @MainActor
     func testMissingCustomDirectoryIsNotSilentlyRecreated() async throws {
         let settings = makeSettings()
-        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _ in })
+        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in })
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
         try FileManager.default.removeItem(at: tempDirectory)
 
@@ -213,7 +213,7 @@ final class OutputCoordinatorTests: XCTestCase {
             saveCounter.increment()
             throw CocoaError(.fileWriteUnknown)
         })
-        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _ in }, store: store)
+        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in }, store: store)
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
 
         do {
@@ -236,7 +236,7 @@ final class OutputCoordinatorTests: XCTestCase {
         let coordinator = OutputCoordinator(
             settings: settings,
             dateProvider: { Date(timeIntervalSince1970: 0) },
-            clipboardCopy: { _ in },
+            clipboardCopy: { _, _ in },
         )
         let pngData = makeTestPNGData()
         let id = await coordinator.begin(pngData: pngData, scheduleSave: false)
@@ -253,7 +253,7 @@ final class OutputCoordinatorTests: XCTestCase {
     @MainActor
     func testSaveAndFinishIsTerminalAndLaterDiscardCannotDeleteFile() async throws {
         let settings = makeSettings()
-        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _ in })
+        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in })
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
 
         let saved = try await coordinator.saveAndFinish(id: id)
@@ -272,7 +272,7 @@ final class OutputCoordinatorTests: XCTestCase {
                 return try FileSaveService.save(pngData: data, to: directory, filename: filename)
             },
         )
-        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _ in }, store: store)
+        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in }, store: store)
         let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
 
         async let first = coordinator.finalize(id: id)
@@ -293,7 +293,7 @@ final class OutputCoordinatorTests: XCTestCase {
         let sleeper = ManualSleeper(onStart: { sleepStarted.fulfill() })
         let coordinator = OutputCoordinator(
             settings: settings,
-            clipboardCopy: { _ in },
+            clipboardCopy: { _, _ in },
             sleeper: { duration in try await sleeper.sleep(duration) },
             onSave: { _, _ in saveFinished.fulfill() },
         )
@@ -324,7 +324,7 @@ final class OutputCoordinatorTests: XCTestCase {
         let store = OutputStore(deleteFile: deleteFile)
         return OutputCoordinator(
             settings: makeSettings(),
-            clipboardCopy: { _ in },
+            clipboardCopy: { _, _ in },
             store: store,
         )
     }

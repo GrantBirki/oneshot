@@ -37,6 +37,7 @@ final class AudioCaptureWriter: @unchecked Sendable {
             url as CFURL, kAudioFileCAFType, &diskFormat, nil, 0, &file,
         ))
         guard let file else { throw AudioRecordingError.writeFailed }
+        guard chmod(url.path, 0o600) == 0 else { throw POSIXError.current }
         try check(ExtAudioFileSetProperty(
             file, kExtAudioFileProperty_ClientDataFormat, UInt32(MemoryLayout.size(ofValue: client)), &client,
         ))

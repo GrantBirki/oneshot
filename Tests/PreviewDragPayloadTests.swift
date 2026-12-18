@@ -47,8 +47,34 @@ final class PreviewDragPayloadTests: XCTestCase {
         XCTAssertNil(writeError)
         XCTAssertEqual(try destinationURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile, true)
         XCTAssertEqual(try Data(contentsOf: destinationURL), pngData)
+        let attributes = try FileManager.default.attributesOfItem(atPath: destinationURL.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path), ["receiver-renamed.png"])
         XCTAssertLessThanOrEqual(filename.utf8.count, FilenameFormatter.maximumComponentBytes)
+    }
+
+    @MainActor
+    func testFilePromiseDoesNotReplaceExistingFileOrChooseAnotherName() throws {
+        let cgImage = try XCTUnwrap(makeBitmapRep(width: 1, height: 1).cgImage)
+        let payload = try PreviewDragPayload(
+            image: NSImage(cgImage: cgImage, size: NSSize(width: 1, height: 1)),
+            pngData: PNGDataEncoder.encode(cgImage: cgImage),
+            filenamePrefix: "screenshot",
+        )
+        let provider = NSFilePromiseProvider(fileType: "public.png", delegate: payload)
+        let destination = tempDirectory.appendingPathComponent("existing.png")
+        let original = Data("keep".utf8)
+        try original.write(to: destination)
+        let completion = expectation(description: "Collision reported")
+
+        payload.filePromiseProvider(provider, writePromiseTo: destination) { error in
+            XCTAssertNotNil(error)
+            completion.fulfill()
+        }
+
+        wait(for: [completion], timeout: 1)
+        XCTAssertEqual(try Data(contentsOf: destination), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path), ["existing.png"])
     }
 
     @MainActor

@@ -55,6 +55,19 @@ final class FileSaveServiceTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "missing.png")
     }
 
+    func testPNGSaveAsReplacesConfirmedFileWithPrivateCopy() throws {
+        let destination = tempDirectory.appendingPathComponent("existing.png")
+        try Data("existing".utf8).write(to: destination)
+        let pngData = makePNGData(width: 2, height: 2)
+
+        let saved = try FileSaveService.save(pngData: pngData, toFile: destination, replaceExisting: true)
+
+        XCTAssertEqual(saved, destination)
+        XCTAssertEqual(try Data(contentsOf: destination), pngData)
+        let attributes = try FileManager.default.attributesOfItem(atPath: destination.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+    }
+
     func testSaveAsDoesNotOverwriteAFileCreatedDuringExport() throws {
         let destination = tempDirectory.appendingPathComponent("clip.wav")
         let other = Data("other".utf8)
@@ -95,7 +108,7 @@ final class FileSaveServiceTests: XCTestCase {
         XCTAssertThrowsError(try FileSaveService.publish(
             to: SaveDirectory(url: destination.deletingLastPathComponent()),
             filename: destination.lastPathComponent,
-            replaceExisting: true,
+            collision: .replace,
         ) { file in
             try file.write(contentsOf: Data("export".utf8))
             try duringExport()

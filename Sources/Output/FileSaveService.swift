@@ -2,6 +2,10 @@ import AppKit
 import Darwin
 
 enum FileSaveService {
+    enum CollisionPolicy {
+        case uniqueName, replace, fail
+    }
+
     static func save(image: NSImage, to directory: URL, filename: String) throws -> URL {
         let pngData = try PNGDataEncoder.encode(image: image)
         return try save(pngData: pngData, to: directory, filename: filename)
@@ -15,22 +19,30 @@ enum FileSaveService {
         try publish(to: directory, filename: filename) { try $0.write(contentsOf: pngData) }
     }
 
+    static func save(pngData: Data, toFile fileURL: URL, replaceExisting: Bool) throws -> URL {
+        try publish(
+            to: SaveDirectory(url: fileURL.deletingLastPathComponent()),
+            filename: fileURL.lastPathComponent,
+            collision: replaceExisting ? .replace : .fail,
+        ) { try $0.write(contentsOf: pngData) }.url
+    }
+
     static func publish(
         to directory: SaveDirectory,
         filename: String,
-        replaceExisting: Bool = false,
+        collision: CollisionPolicy = .uniqueName,
         write: (FileHandle) throws -> Void,
     ) throws -> SavedScreenshot {
         guard !filename.utf8.contains(0x2F), !filename.utf8.contains(0) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
         let parent = try directory.openForWriting()
-        let original = replaceExisting ? try fileToReplace(filename, in: parent) : nil
+        let original = collision == .replace ? try fileToReplace(filename, in: parent) : nil
         return try withPrivateStagingDirectory(in: parent) { staging in
             let file = try makeStagingFile(in: staging)
             defer { unlinkat(staging, "image", 0) }
             try write(file)
-            if replaceExisting {
+            if collision != .uniqueName {
                 try verify(parent, at: directory.url.path)
                 if let original {
                     try verify(original, at: filename, in: parent)
@@ -41,21 +53,12 @@ enum FileSaveService {
                 if renameatx_np(staging, "image", parent.fileDescriptor, candidate, flags) == 0 {
                     return true
                 }
-                guard !replaceExisting, errno == EEXIST else { throw POSIXError.current }
+                guard collision == .uniqueName, errno == EEXIST else { throw POSIXError.current }
                 return false
             }
             let url = directory.url.appendingPathComponent(name)
             return try SavedScreenshot(url: url, directory: parent, file: file)
         }
-    }
-
-    static func save(pngData: Data, toFile fileURL: URL) throws -> URL {
-        try FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(),
-            withIntermediateDirectories: true,
-        )
-        try pngData.write(to: fileURL, options: .atomic)
-        return fileURL
     }
 
     private static func fileToReplace(_ name: String, in parent: FileHandle) throws -> FileHandle? {

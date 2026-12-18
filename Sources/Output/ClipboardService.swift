@@ -3,22 +3,32 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum ClipboardError: LocalizedError, Sendable {
+    case changed
     case writeFailed
 
     var errorDescription: String? {
-        "The screenshot could not be copied to the clipboard."
+        switch self {
+        case .changed: "The clipboard changed while OneShot was preparing the screenshot."
+        case .writeFailed: "The screenshot could not be copied to the clipboard."
+        }
     }
 }
 
 enum ClipboardService {
     @MainActor
-    static func copy(pngData: Data, to pasteboard: NSPasteboard = .general) async throws {
-        let tiffData = await makeTIFFData(from: pngData)
-        pasteboard.clearContents()
+    static func copy(
+        pngData: Data, to pasteboard: NSPasteboard = .general, expectedChangeCount: Int? = nil,
+        makeTIFF: @MainActor (Data) async -> Data? = makeTIFFData,
+    ) async throws {
+        let changeCount = expectedChangeCount ?? pasteboard.changeCount
+        guard pasteboard.changeCount == changeCount else { throw ClipboardError.changed }
+        let tiffData = await makeTIFF(pngData)
         var types: [NSPasteboard.PasteboardType] = [.png]
         if tiffData != nil {
             types.append(.tiff)
         }
+        try Task.checkCancellation()
+        guard pasteboard.changeCount == changeCount else { throw ClipboardError.changed }
         pasteboard.declareTypes(types, owner: nil)
         guard pasteboard.setData(pngData, forType: .png) else {
             throw ClipboardError.writeFailed

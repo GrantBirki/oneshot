@@ -139,6 +139,29 @@ final class OutputFileSafetyTests: XCTestCase {
         XCTAssertFalse(settings.selectCustomFolder(folder.path + "\0suffix"))
     }
 
+    @MainActor
+    func testRejectedCustomFolderBlocksNewSavesUntilConfirmed() async throws {
+        let (pending, previousID) = await beginCapture()
+        let requested = root.appendingPathComponent("missing")
+        XCTAssertFalse(settings.selectCustomFolder(requested.path))
+        XCTAssertNil(settings.saveDirectory)
+        let (coordinator, id) = await beginCapture()
+        try await assertSaveRejectsReplacement(coordinator, id: id)
+
+        let previous = try await pending.saveAndFinish(id: previousID)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(previous.url.lastPathComponent)), pngData)
+
+        settings = SettingsStore(defaults: defaults)
+        XCTAssertNil(settings.saveDirectory)
+        settings.saveLocationOption = .downloads
+        XCTAssertNotNil(settings.saveDirectory)
+        settings.saveLocationOption = .custom
+        XCTAssertNil(settings.saveDirectory)
+        try files.createDirectory(at: requested, withIntermediateDirectories: false)
+        XCTAssertTrue(settings.selectCustomFolder(requested.path))
+        XCTAssertEqual(settings.saveDirectory?.verifiedURL?.path, requested.resolvingSymlinksInPath().path)
+    }
+
     func testChangedParentDuringPublicationRollsBackOnlyTheNewScreenshot() throws {
         let directory = try XCTUnwrap(settings.saveDirectory).openForWriting()
         let url = folder.appendingPathComponent("screenshot.png")
@@ -169,7 +192,7 @@ final class OutputFileSafetyTests: XCTestCase {
 
     @MainActor
     private func beginCapture() async -> (OutputCoordinator, UUID) {
-        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _ in })
+        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in })
         let id = await coordinator.begin(pngData: pngData, scheduleSave: false)
         return (coordinator, id)
     }
@@ -210,5 +233,6 @@ final class OutputFileSafetyTests: XCTestCase {
         let recovery = root.appendingPathComponent("recovered.png")
         _ = try await coordinator.saveAndFinish(id: id, destination: .file(recovery))
         XCTAssertEqual(try Data(contentsOf: recovery), pngData)
+        XCTAssertEqual(try files.attributesOfItem(atPath: recovery.path)[.posixPermissions] as? Int, 0o600)
     }
 }

@@ -23,6 +23,9 @@ final class AudioCaptureController {
     private let microphoneAccess: () async -> Bool
     private var panel: AudioPanel?
     private var recording: AudioRecordingFile?
+    private var pendingStart: UUID?
+    private var interruptedFolders: [URL] = []
+    private var recordingWarning: String?
     private var clip: AudioClip?
     private let makePlayback: MakePlayback
     private var playback: any AudioPlaying?
@@ -69,7 +72,7 @@ final class AudioCaptureController {
     }
 
     func perform(_ action: AudioPanelAction) async {
-        guard !isTerminating, !state.isBusy else { return }
+        guard !isTerminating else { return }
         defer { panel?.update(state) }
         switch (state.phase, action) {
         case let (.ready, .source(source, microphoneUID)):
@@ -79,8 +82,11 @@ final class AudioCaptureController {
             state.message = nil
         case (.ready, .record):
             await startRecording()
-        case (.ready, .close):
+        case (.ready, .close), (.starting, .close), (.readFailed, .discard), (.interrupted, .discard),
+             (.cleanupFailed, .retry):
             cleanup()
+        case (.readFailed, .retry), (.interrupted, .retry):
+            await loadRecording()
         case (.recording, .pause), (.paused, .resume):
             await setRecordingPaused(action == .pause)
         case (.recording, .stop), (.paused, .stop):
@@ -116,8 +122,11 @@ final class AudioCaptureController {
             let source = state.source
             let uid = source.includesMicrophone ? state.microphoneUID : nil
             if source.includesMicrophone {
+                let request = UUID()
+                pendingStart = request
                 let granted = await microphoneAccess()
-                guard state.phase == .starting, !isTerminating else { return }
+                guard pendingStart == request, !isTerminating else { return }
+                pendingStart = nil
                 guard granted else { throw AudioRecordingError.microphoneAccess }
             }
             let file = try AudioRecordingFile()
@@ -132,16 +141,22 @@ final class AudioCaptureController {
     }
 
     private func finishRecording(message: String? = nil) async {
-        guard let recording, state.phase == .recording || state.phase == .paused else { return }
+        guard state.phase == .recording || state.phase == .paused else { return }
         state.phase = .busy
         panel?.update(state)
-        var warning = message
+        recordingWarning = message
         do {
             try recorder.stop()
         } catch {
-            warning = warning ?? error.localizedDescription
+            recordingWarning = message ?? error.localizedDescription
         }
+        await loadRecording()
+    }
 
+    private func loadRecording() async {
+        guard let recording else { return }
+        state.phase = .busy
+        panel?.update(state)
         // Even an interrupted take may contain usable frames.
         do {
             let result = try await Task.detached(priority: .userInitiated) {
@@ -149,6 +164,7 @@ final class AudioCaptureController {
             }.value
             guard self.recording === recording else { return }
             clip = result
+            var warning = recordingWarning
             if warning == nil, result.peaks.allSatisfy({ $0 == 0 }) {
                 warning = "No sound detected. Check the recording source and OneShot's permissions."
             }
@@ -165,11 +181,10 @@ final class AudioCaptureController {
         } catch {
             guard self.recording === recording else { return }
             state = AudioPanelState(
-                source: state.source, microphoneUID: state.microphoneUID,
-                message: warning ?? "No audio could be read. Check the recording source and try again.",
+                phase: .readFailed, source: state.source, microphoneUID: state.microphoneUID,
+                message: "Couldn't read this recording. Retry to open it or discard it.",
             )
         }
-        self.recording = nil
         panel?.update(state)
     }
 
@@ -266,7 +281,7 @@ extension AudioCaptureController {
         }
         state.phase = .busy
         panel?.update(state)
-        let directory = settings.saveDirectory
+        let directory = destination == nil ? settings.saveDirectory : nil
         let selection = state.selection
         do {
             try await Task.detached(priority: .userInitiated) { [filename] in
@@ -288,10 +303,13 @@ extension AudioCaptureController {
     }
 
     var hasUnsavedRecording: Bool {
-        recording != nil || clip != nil
+        recording != nil && state.phase != .cleanupFailed
     }
 
     func confirmTermination(confirmDiscard: @MainActor () -> Bool = AudioCaptureController.confirmDiscard) -> Bool {
+        if state.phase == .starting {
+            cleanup()
+        }
         guard !state.isBusy, !hasUnsavedRecording || confirmDiscard() else {
             show()
             return false
@@ -325,14 +343,49 @@ extension AudioCaptureController {
     }
 
     func cleanup() {
-        if recording != nil {
+        pendingStart = nil
+        if state.phase == .recording || state.phase == .paused {
             try? recorder.stop()
         }
         stopPlayback()
-        recording = nil
         clip = nil
+        recordingWarning = nil
+        do {
+            try recording?.remove()
+        } catch {
+            AppLog.capture.error("Couldn't remove the temporary recording")
+            state = AudioPanelState(
+                phase: .cleanupFailed, source: settings.audioSource,
+                message: "The full recording is still on disk. Retry to delete it before quitting.",
+            )
+            panel?.update(state)
+            return
+        }
+        recording = nil
         panel?.close()
         panel = nil
         state = AudioPanelState(source: settings.audioSource)
+        if !isTerminating {
+            offerNextRecording()
+        }
+    }
+
+    func recoverInterruptedRecordings(in directory: URL = FileManager.default.temporaryDirectory) {
+        interruptedFolders = AudioRecordingFile.sessionFolders(in: directory)
+        offerNextRecording()
+    }
+
+    private func offerNextRecording() {
+        guard state.phase == .ready else { return }
+        while let folder = interruptedFolders.popLast() {
+            guard let file = AudioRecordingFile(recovering: folder) else { continue }
+            recording = file
+            filename = FilenameFormatter.makeFilename(prefix: "audio", fileExtension: "wav")
+            recordingWarning = "Recovered the full recording. Check the trim before saving."
+            state.phase = .interrupted
+            state.message = "OneShot found an unfinished recording. Review the full take or discard it."
+            show()
+            return
+        }
     }
 }
