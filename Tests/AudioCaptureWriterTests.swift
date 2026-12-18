@@ -19,6 +19,7 @@ final class AudioCaptureWriterTests: XCTestCase {
                 writer.append(buffer.audioBufferList, at: timestamp(rate))
                 XCTAssertEqual(writer.elapsed, 6 / rate)
                 try writer.finish()
+                XCTAssertFalse(writer.timingChanged)
 
                 let file = try AVAudioFile(
                     forReading: recording.url, commonFormat: .pcmFormatFloat32, interleaved: true,
@@ -37,21 +38,47 @@ final class AudioCaptureWriterTests: XCTestCase {
         }
     }
 
-    func testTimestampGapAndOutputChangeKeepOnlyTheValidPrefix() throws {
-        for changed in [false, true] {
+    func testClockJumpsKeepEverySampleInOrderWithoutAddingSilence() throws {
+        for interleaved in [true, false] {
             let recording = try AudioRecordingFile()
-            let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+            let buffer = try stereoBuffer(rate: 48000, interleaved: interleaved)
             let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
-            writer.append(buffer.audioBufferList, at: timestamp(0))
-            if changed {
-                writer.fail(.outputChanged)
+            let samples = try XCTUnwrap(buffer.floatChannelData)
+            // A one-frame gap, a large jump, then a clock restart and a contiguous buffer.
+            let times: [Double] = [0, 3, 480_000, 0, 2]
+            var expected: [Float] = []
+            for (index, time) in times.enumerated() {
+                samples[0][0] = Float(index)
+                writer.append(buffer.audioBufferList, at: timestamp(time))
+                expected += [Float(index), 1.222, -0.33333, -1.5]
             }
-            writer.append(buffer.audioBufferList, at: timestamp(100))
-            writer.append(buffer.audioBufferList, at: timestamp(102))
-            XCTAssertEqual(writer.failure, changed ? .outputChanged : .discontinuity)
-            XCTAssertThrowsError(try writer.finish())
-            XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 2)
+            XCTAssertNil(writer.failure)
+            XCTAssertEqual(writer.elapsed, 10.0 / 48000)
+            writer.resetClock()
+            try writer.finish()
+            XCTAssertTrue(writer.timingChanged)
+
+            let file = try AVAudioFile(forReading: recording.url, commonFormat: .pcmFormatFloat32, interleaved: true)
+            XCTAssertEqual(file.length, 10)
+            let output = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 10))
+            try file.read(into: output)
+            let data = try XCTUnwrap(output.floatChannelData?[0])
+            let actual = UnsafeBufferPointer(start: data, count: Int(output.frameLength) * 2)
+            XCTAssertEqual(actual.map(\.bitPattern), expected.map(\.bitPattern))
         }
+    }
+
+    func testOutputChangeStillStopsAfterClockReset() throws {
+        let recording = try AudioRecordingFile()
+        let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+        let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+        writer.append(buffer.audioBufferList, at: timestamp(100))
+        writer.append(buffer.audioBufferList, at: timestamp(0))
+        writer.fail(.outputChanged)
+        writer.append(buffer.audioBufferList, at: timestamp(2))
+        XCTAssertEqual(writer.failure, .outputChanged)
+        XCTAssertThrowsError(try writer.finish())
+        XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 4)
     }
 
     func testMicrophoneOnlyKeepsMonoLevelAndStopsOnDisconnect() throws {

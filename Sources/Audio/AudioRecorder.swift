@@ -20,7 +20,7 @@ enum AudioRecordingError: UInt8, LocalizedError {
         case .unsupportedFormat: "OneShot couldn't record the selected audio sources at their native format."
         case .outputChanged: "Recording stopped because the sound output or its format changed."
         case .inputChanged: "Recording stopped because the microphone or its format changed."
-        case .discontinuity: "Recording stopped because macOS interrupted the audio stream."
+        case .discontinuity: "Recording stopped because macOS delivered an invalid audio buffer."
         case .writeFailed: "OneShot couldn't write all the audio. Check the available disk space."
         case .access:
             "Check OneShot's access in System Settings → Privacy & Security → Screen & System Audio Recording."
@@ -68,6 +68,7 @@ final class AudioRecorder {
     private var removeObservers: [() -> Void] = []
     private var timer: Timer?
     private var running = false
+    private(set) var timingChanged = false
 
     isolated deinit {
         try? stop()
@@ -75,6 +76,7 @@ final class AudioRecorder {
 
     func start(at url: URL, source: AudioSource, microphoneUID: String?) throws {
         guard device == nil else { return }
+        timingChanged = false
         do {
             if source.includesMicrophone {
                 microphone = try AudioSource.microphoneDevice(uid: microphoneUID)
@@ -143,6 +145,7 @@ final class AudioRecorder {
         tap = nil
         defer { writer = nil }
         try writer?.finish()
+        timingChanged = writer?.timingChanged ?? false
     }
 
     private func makeTap(output: AudioHardwareDevice) throws -> AudioHardwareTap {

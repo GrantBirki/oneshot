@@ -60,6 +60,8 @@ System audio includes notifications routed to your current output and excludes O
 
 OneShot saves a 32-bit float WAV. A single source keeps the sample rate, channels and levels delivered by Core Audio. **System + Mic** syncs the microphone to the system audio and mixes both at half gain into one file. Use a mono mic or one with the same channel count as your output. Trimming copies the selected samples without resampling.
 
+If macOS resets the audio clock, OneShot keeps recording and flags possible gaps when you review the take. It keeps the samples it receives in order and adds no silence for missing samples.
+
 If the active device or audio format changes during a recording, OneShot stops and lets you review the audio it captured.
 
 If OneShot can't open a recording after you stop, click **Retry** to reopen it or Trash to discard it. OneShot keeps the full take in a private temporary folder until you save or discard it. If deletion fails, click **Retry** to remove the temporary recording.

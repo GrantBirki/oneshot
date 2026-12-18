@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 protocol AudioRecording: AnyObject {
+    var timingChanged: Bool { get }
     var onInterruption: ((String) -> Void)? { get set }
     var onProgress: ((TimeInterval, Float) -> Void)? { get set }
     func start(at url: URL, source: AudioSource, microphoneUID: String?) throws
@@ -167,6 +168,9 @@ final class AudioCaptureController {
             var warning = recordingWarning
             if warning == nil, result.peaks.allSatisfy({ $0 == 0 }) {
                 warning = "No sound detected. Check the recording source and OneShot's permissions."
+            }
+            if warning == nil, recorder.timingChanged {
+                warning = "Audio timing changed during recording. Listen for gaps before saving."
             }
             state = AudioPanelState(
                 phase: .review,

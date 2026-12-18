@@ -11,6 +11,7 @@ final class AudioCaptureWriter: @unchecked Sendable {
     private let mixer: AudioMixer?
     private var file: ExtAudioFileRef?
     private var nextSampleTime: Float64?
+    private(set) var timingChanged = false
     private let frameCount = Atomic<Int64>(0)
     private let peak = Atomic<UInt32>(0)
     private let failureCode = Atomic<UInt8>(0)
@@ -96,9 +97,11 @@ final class AudioCaptureWriter: @unchecked Sendable {
         }
         guard bytes.isMultiple(of: format.mBytesPerFrame) else { return fail(.discontinuity) }
         let frames = bytes / format.mBytesPerFrame
-        if time.mFlags.contains(.sampleTimeValid) {
+        if time.mFlags.contains(.sampleTimeValid), time.mSampleTime.isFinite {
             if let nextSampleTime, abs(nextSampleTime - time.mSampleTime) >= 1 {
-                return fail(.discontinuity)
+                // Waking an idle output can reset the tap's clock. Keep the delivered
+                // samples in order. The jump alone cannot tell us how much audio was lost.
+                timingChanged = true
             }
             nextSampleTime = time.mSampleTime + Double(frames)
         } else {
