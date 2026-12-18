@@ -107,7 +107,9 @@ final class AudioPanel: NSPanel {
         {
             guard !event.isARepeat, !waveform.isInteracting, let action = waveform.state.spaceAction else { return }
             onAction?(action)
-        } else if event.keyCode == KeyboardKeyCode.escape, waveform.state.phase == .ready {
+        } else if event.keyCode == KeyboardKeyCode.escape,
+                  waveform.state.phase == .ready || waveform.state.phase == .starting
+        {
             onAction?(.close)
         } else {
             super.keyDown(with: event)
@@ -161,7 +163,7 @@ final class AudioPanel: NSPanel {
     private func updateControls(_ state: AudioPanelState) {
         let phase = state.phase
         let capturing = phase == .recording || phase == .paused
-        waveform.isHidden = phase == .ready || state.isBusy
+        waveform.isHidden = !capturing && !state.isReviewing
         sourcePicker.isHidden = phase != .ready
         activeSource.isHidden = !capturing
         if capturing {
@@ -185,7 +187,7 @@ final class AudioPanel: NSPanel {
 
         let review = state.isReviewing
         updateRecordButton(state, capturing: capturing)
-        buttons[.close]?.isHidden = phase != .ready
+        buttons[.close]?.isHidden = phase != .ready && phase != .starting
         buttons[.pause]?.isHidden = phase != .recording
         buttons[.resume]?.isHidden = phase != .paused
         buttons[.play]?.isHidden = !review
@@ -199,15 +201,18 @@ final class AudioPanel: NSPanel {
             button.toolTip = label
         }
         buttons[.save]?.isHidden = !review || state.saveFailed
-        buttons[.discard]?.isHidden = !review
-        buttons[.retry]?.isHidden = !review || !state.saveFailed
+        let needsReview = phase == .readFailed || phase == .interrupted
+        let showRecovery = needsReview || phase == .cleanupFailed || (review && state.saveFailed)
+        buttons[.discard]?.isHidden = !review && !needsReview
+        buttons[.retry]?.isHidden = !showRecovery
+        buttons[.retry]?.title = phase == .interrupted ? "Review" : "Retry"
         buttons[.saveAs]?.isHidden = !review || !state.saveFailed
-        updateMessage(state.displayedMessage, showRecovery: review && state.saveFailed)
+        updateMessage(state.displayedMessage, showRecovery: showRecovery)
     }
 
     private func updateRecordButton(_ state: AudioPanelState, capturing: Bool) {
         guard let record = buttons[.record] else { return }
-        record.isHidden = state.isReviewing || state.phase == .busy
+        record.isHidden = !capturing && state.phase != .ready && state.phase != .starting
         guard !record.isHidden else { return }
         record.isEnabled = state.phase != .starting
         let label = capturing ? "Stop recording" : "Record " + state.source.title.lowercased()
@@ -312,7 +317,7 @@ private extension AudioPanel {
     }
 
     @objc private func performButton(_ button: NSButton) {
-        guard !waveform.isInteracting, !waveform.state.isBusy, !button.isHidden,
+        guard !waveform.isInteracting, !button.isHidden,
               let action = buttons.first(where: { $0.value === button })?.key else { return }
         switch action {
         case .record: onAction?(waveform.state.phase == .ready ? .record : .stop)

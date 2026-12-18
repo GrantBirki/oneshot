@@ -4,6 +4,54 @@ import XCTest
 
 final class ClipboardServiceTests: XCTestCase {
     @MainActor
+    func testClipboardChangeDuringTIFFConversionPreservesNewerCopy() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let pngData = try makePNGData(width: 2, height: 2)
+        do {
+            try await ClipboardService.copy(pngData: pngData, to: pasteboard) { _ in
+                pasteboard.clearContents()
+                XCTAssertTrue(pasteboard.setString("newer", forType: .string))
+                return nil
+            }
+            XCTFail("Expected the newer copy to win")
+        } catch ClipboardError.changed {}
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "newer")
+        XCTAssertNil(pasteboard.data(forType: .png))
+    }
+
+    @MainActor
+    func testClipboardOnlyRetriesOrDiscardsWithoutSchedulingAFile() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let suiteName = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = SettingsStore(defaults: defaults)
+        let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { data, count in
+            try await ClipboardService.copy(pngData: data, to: pasteboard, expectedChangeCount: count)
+        })
+        let pngData = try makePNGData(width: 2, height: 2)
+        for retry in [false, true] {
+            let count = pasteboard.changeCount
+            pasteboard.clearContents()
+            XCTAssertTrue(pasteboard.setString("newer", forType: .string))
+            var prompts = 0
+            await coordinator.copyClipboardOnly(pngData: pngData, changeCount: count) { error in
+                XCTAssertEqual(error as? ClipboardError, .changed)
+                prompts += 1
+                return retry && prompts == 1
+            }
+            XCTAssertEqual(prompts, 1)
+            XCTAssertEqual(pasteboard.data(forType: .png), retry ? pngData : nil)
+            XCTAssertEqual(pasteboard.string(forType: .string), retry ? nil : "newer")
+            let pending = await coordinator.pendingOutputCountForTesting()
+            XCTAssertEqual(pending, 0)
+        }
+    }
+
+    @MainActor
     func testCopyWritesPNGAndTIFF() async throws {
         let pasteboard = NSPasteboard.withUniqueName()
         pasteboard.clearContents()

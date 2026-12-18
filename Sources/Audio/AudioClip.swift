@@ -31,7 +31,7 @@ struct AudioClip: Sendable {
         _ = try FileSaveService.publish(
             to: SaveDirectory(url: url.deletingLastPathComponent()),
             filename: url.lastPathComponent,
-            replaceExisting: true,
+            collision: .replace,
         ) { file in
             try export(selection, to: file)
         }

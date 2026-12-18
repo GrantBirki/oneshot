@@ -46,6 +46,8 @@ Scrolling capture is intentionally downward-only. Reverse movement is ignored in
 4. Drag either yellow handle to trim. **Play** previews the selection and changes to **Pause** during playback. Drag inside the selection to scrub. If the clip was playing, playback resumes when you let go inside the selection. Trimming or reaching the end returns you to the start of the selection.
 5. Click the checkmark to save the selection as a WAV in your save location, or click Trash to discard the recording.
 
+While OneShot waits for microphone permission, close the panel, press Esc or quit to cancel the pending recording. Granting permission later won't start that take.
+
 Space pauses or resumes recording or playback while the panel has focus. If you use keyboard navigation to focus a button, Space activates that button.
 
 For precise cuts, hold still on a handle or the waveform. The view zooms in 5× around the pointer and the timer shows milliseconds. Release to see the whole clip again. You can also click a handle and press ← or → to move it by 10 milliseconds. Hold Option to move one sample frame at a time.
@@ -56,6 +58,10 @@ OneShot saves a 32-bit float WAV. A single source keeps the sample rate, channel
 
 If the active device or audio format changes during a recording, OneShot stops and lets you review the audio it captured.
 
+If OneShot can't open a recording after you stop, click **Retry** to reopen it or Trash to discard it. OneShot keeps the full take in a private temporary folder until you save or discard it. If deletion fails, click **Retry** to remove the temporary recording.
+
+After an unexpected exit, OneShot offers **Review** or Trash for unfinished recordings that remain on disk. Review opens the full recording, including anything you trimmed out. Check your selection again before saving.
+
 ## Screenshot Preview
 
 When enabled, a floating preview appears after capture:
@@ -63,7 +69,7 @@ When enabled, a floating preview appears after capture:
 - Checkmark button saves immediately
 - Trash button discards the pending file; an existing clipboard copy is retained
 - Click the preview image to save (if needed) and open in your default image app (typically Preview)
-- Drag the preview into other apps to drop the image
+- Drag the preview into other apps to drop the image. If the destination filename is taken, OneShot leaves the existing file alone.
 - After clicking or keyboard-focusing the preview, Esc saves and Command+Delete discards. These shortcuts do not react to keys typed in another app.
 
 If saving fails, the preview stays open and offers Retry, Save As, Copy, and Don't Save/Delete File. If the file saved but could not be opened, it remains on disk and the preview offers Retry Open or Reveal in Finder.
@@ -74,7 +80,7 @@ stays until you act; if you do nothing, the file still saves after the delay.
 
 ## Screenshot Output
 
-- Clipboard copy is optional; toggle it in Settings > Output. When enabled, copies happen immediately and remain on the clipboard even if you later discard the preview or delete its saved file.
+- Toggle automatic copying in Settings → Output. If you copy something else while OneShot prepares your screenshot, the newer copy stays on the clipboard. In clipboard-only mode, choose **Copy Screenshot** to replace it or **Discard Screenshot** to leave it alone.
 - Saved files are PNGs.
 - Save location and filename prefix are configurable in Settings.
 - When previews are disabled, use Default output to choose Save to disk or Clipboard only.

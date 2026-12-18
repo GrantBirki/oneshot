@@ -180,6 +180,8 @@ final class AudioCaptureControllerTests: XCTestCase {
         settings.previewEnabled = false
         settings.previewDisabledOutputBehavior = .clipboardOnly
         settings.saveLocationOption = .custom
+        XCTAssertTrue(settings.selectCustomFolder(folder.path))
+        XCTAssertFalse(settings.selectCustomFolder(folder.appendingPathComponent("missing").path))
         let controller = AudioCaptureController(settings: settings, recorder: recorder) { true }
         await controller.perform(.source(.both, microphoneUID: nil))
         await controller.perform(.record)
@@ -304,7 +306,7 @@ final class AudioCaptureControllerTests: XCTestCase {
 }
 
 @MainActor
-private final class TestRecorder: AudioRecording {
+final class TestRecorder: AudioRecording {
     var onInterruption: ((String) -> Void)?
     var onProgress: ((TimeInterval, Float) -> Void)?
     var startError: AudioRecordingError?

@@ -7,7 +7,7 @@ final class PreviewControllerTests: XCTestCase {
     func testShowResolvesExistingPreviewBeforeReplacingIt() async throws {
         let controller = PreviewController()
         var replaceCount = 0
-        let first = try makeRequest(onReplace: { replaceCount += 1 })
+        let first = try makeRequest(onSave: { replaceCount += 1 })
         let second = try makeRequest()
 
         let didShowFirst = await controller.show(first)
@@ -22,7 +22,7 @@ final class PreviewControllerTests: XCTestCase {
     @MainActor
     func testFailedReplacementKeepsCurrentPreview() async throws {
         let controller = PreviewController()
-        let first = try makeRequest(onReplace: { throw TestError.failed })
+        let first = try makeRequest(onSave: { throw TestError.failed })
         let second = try makeRequest()
 
         let didShowFirst = await controller.show(first)
@@ -45,7 +45,8 @@ final class PreviewControllerTests: XCTestCase {
         var saveCount = 0
         let request = try makeRequest(
             onSave: { saveCount += 1 },
-            onReplace: { await replacementGate.wait() },
+            replacementBehavior: .discard,
+            onDismiss: { await replacementGate.wait() },
         )
         let content = try await showPreview(request, using: controller)
         let replacement = Task { await controller.resolveForReplacement() }
@@ -260,13 +261,79 @@ final class PreviewControllerTests: XCTestCase {
     }
 }
 
+extension PreviewControllerTests {
+    @MainActor
+    func testDiscardWaitsForReplacementAndNeverDeletesASavedFile() async throws {
+        let controller = PreviewController()
+        defer { controller.hide() }
+        var dismissals = 0
+        let request = try makeRequest(
+            onSave: { XCTFail("Replacing an unsaved preview shouldn't save it") },
+            replacementBehavior: .discard,
+            onDismiss: { dismissals += 1 },
+            onDiscard: { XCTFail("Only explicit trash should delete a saved file") },
+        )
+        let content = try await showPreview(request, using: controller)
+        let panel = try XCTUnwrap(content.window)
+
+        for saved in [false, true] {
+            controller.setSavedState(saved)
+            let started = await controller.prepareForCapture()
+            XCTAssertTrue(started)
+            XCTAssertFalse(panel.isVisible)
+            controller.restoreAfterCapture()
+            XCTAssertTrue(panel.isVisible)
+            XCTAssertEqual(dismissals, 0)
+        }
+
+        _ = await controller.prepareForCapture()
+        let replaced = await controller.resolveForReplacement()
+        XCTAssertTrue(replaced)
+        controller.restoreAfterCapture()
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(dismissals, 1)
+    }
+
+    @MainActor
+    func testCancellationRestartsAutoDismissAfterPreviewReturns() async throws {
+        let initial = expectation(description: "Initial timeout")
+        let resumed = expectation(description: "Restored timeout")
+        let dismissed = expectation(description: "Restored preview dismisses")
+        let first = PreviewActionGate(started: initial)
+        let second = PreviewActionGate(started: resumed)
+        let sequence = PreviewSleepSequence(gates: [first, second])
+        let controller = PreviewController(sleeper: { _ in await sequence.wait() })
+        defer {
+            first.resume()
+            second.resume()
+            controller.hide()
+        }
+        let request = try makeRequest(
+            timeout: 60, replacementBehavior: .discard, onAutoDismiss: { dismissed.fulfill() },
+        )
+        let content = try await showPreview(request, using: controller)
+        await fulfillment(of: [initial], timeout: 1)
+        _ = await controller.prepareForCapture()
+        first.resume()
+        controller.restoreAfterCapture()
+        content.setActionsVisibleForTesting(false)
+        await fulfillment(of: [resumed], timeout: 1)
+        XCTAssertTrue(controller.hasActivePreview)
+        second.resume()
+        await fulfillment(of: [dismissed], timeout: 1)
+        XCTAssertFalse(controller.hasActivePreview)
+    }
+}
+
 private extension PreviewControllerTests {
     @MainActor
     func makeRequest(
         timeout: TimeInterval? = nil,
         onSave: @escaping PreviewRequest.Action = {},
         onCopy: @escaping PreviewRequest.Action = {},
-        onReplace: @escaping PreviewRequest.Action = {},
+        replacementBehavior: PreviewReplacementBehavior = .saveImmediately,
+        onDismiss: @escaping PreviewRequest.Action = {},
+        onDiscard: @escaping PreviewRequest.Action = {},
         onAutoDismiss: PreviewRequest.Action? = nil,
     ) throws -> PreviewRequest {
         _ = NSApplication.shared
@@ -277,13 +344,13 @@ private extension PreviewControllerTests {
             filenamePrefix: "screenshot",
             timeout: timeout,
             onSave: onSave,
-            onDiscard: {},
+            onDiscard: onDiscard,
             onOpen: {},
             onSaveAs: {},
             onCopy: onCopy,
             onReveal: {},
-            onDismissSaved: {},
-            onReplace: onReplace,
+            onDismiss: onDismiss,
+            replacementBehavior: replacementBehavior,
             onAutoDismiss: onAutoDismiss,
             anchorRect: nil,
         )

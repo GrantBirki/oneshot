@@ -21,9 +21,10 @@ The settings window is organized into General, Capture, Output, Preview, Hotkeys
 ## Output
 
 - `Filename prefix` (default: `screenshot`): Prefix used when naming saved screenshots. Invalid filename characters are stripped, empty results fall back to `screenshot`, and long Unicode prefixes are shortened at a valid character boundary so the complete filename stays within the filesystem limit. Settings shows an example of the effective filename.
-- `Copy to clipboard automatically` (default: on): Copy captures to the clipboard immediately. The copy remains if you later discard the preview or delete its saved file. Clipboard-only output always copies, so this toggle is disabled in that mode.
+- `Copy to clipboard automatically` (on by default) copies screenshots as soon as they are ready. If you copy something else during capture, OneShot keeps the newer clipboard contents. Discarding a preview or deleting the saved file leaves the clipboard alone. Clipboard-only output disables this toggle.
 - `Save location` (default: `Downloads`) sets the folder for screenshots and audio clips. Choose `Downloads`, `Desktop`, `Documents`, or `Custom`.
 - `Custom folder` chooses a writable folder when `Save location` is set to `Custom`. OneShot expands `~` to your home folder and preserves spaces at the end of folder names. If you set a custom folder in an older version, confirm it once with `Choose…` or press Return in the folder field.
+- If OneShot rejects a custom folder when you press Return or leave the field, it stops saving new screenshots and recordings to the previous folder. Confirm a writable folder or change the save location. Use Save As for a screenshot taken while the folder was invalid. Screenshots already waiting to save keep their original destination.
 - If the folder moves or another folder takes its place, OneShot keeps the screenshot in the preview. Restore the original folder and click Retry, or use Save As for this screenshot. Choose a new folder in Settings for future screenshots.
 - `Default output` (previews disabled) (default: `Save to disk`): Choose whether screenshots save to disk or only copy to the clipboard.
 
@@ -31,7 +32,7 @@ Notes:
 
 - Clipboard copies preserve the screenshot's full pixel resolution and display size in both PNG and TIFF formats, including Retina captures.
 - When `Copy to clipboard automatically` is off, only the `Default output` option `Copy to clipboard` will place images on the clipboard.
-- When `Default output` is `Copy to clipboard`, OneShot skips saving screenshots to disk and disables the screenshot filename prefix. You can still choose a save location for audio clips.
+- When `Default output` is `Copy to clipboard`, OneShot skips saving screenshots to disk and disables the screenshot filename prefix. If the clipboard changes during capture or the copy fails, you can retry the copy or discard the screenshot. You can still choose a save location for audio clips.
 - If a generated filename already exists, OneShot keeps the timestamped name and appends a numbered suffix such as `-2` or `-3` instead of overwriting the existing file.
 
 ## Capture Audio
@@ -42,7 +43,7 @@ In Settings → Capture → Capture Audio, drag `Panel transparency` to adjust t
 
 The checkmark saves the selected audio as `audio_<timestamp>.wav` in your save location. If saving fails, the panel keeps your selection and offers Retry and Save As.
 
-The [audio panel](usage.md#capture-audio) stays open until you save or discard the clip. Screenshot naming, clipboard, and preview settings don't apply to audio.
+The [audio panel](usage.md#capture-audio) stays open until you save or discard the clip. If OneShot closes unexpectedly and the temporary recording is still available, you can review the full take or discard it at the next launch. Trim the recording again before saving. Screenshot naming, clipboard, and preview settings don't apply to audio.
 
 ## Sound
 
@@ -56,7 +57,7 @@ The [audio panel](usage.md#capture-audio) stays open until you save or discard t
 - `Auto-dismiss preview` (default: on): Automatically dismiss the preview after the save delay. Hovering, dragging, or an ongoing preview action pauses the dismissal until the interaction finishes. Returning to the preview during the short dismissal grace period pauses it again.
 - `Save delay (seconds)` (default: `7`): Time to wait before the preview timeout or background save when previews are enabled. Finite values are limited to `0...3600` seconds; invalid stored values migrate to `7`.
 - `On preview timeout` (default: `Save to disk`): Choose whether the capture saves to disk or is discarded when the preview timer ends. Only applies when `Auto-dismiss preview` is on, and the control is disabled otherwise.
-- `On new screenshot` (default: `Save previous capture`): Choose whether a visible preview is saved immediately or discarded when a new capture happens.
+- `On new screenshot` defaults to `Save previous capture`, which saves the visible preview when you start another capture. With `Discard previous capture`, the preview hides during capture and returns if you cancel or the capture fails. A successful capture replaces the preview and leaves any previously saved file on disk.
 
 Click the checkmark to save immediately or the trash icon to discard the pending file. If you move a saved screenshot and put another file or folder in its place, OneShot leaves the replacement alone. Discarding does not clear a clipboard copy.
 Clicking the preview thumbnail saves (if needed) and opens the saved file in your default image app (typically Preview).

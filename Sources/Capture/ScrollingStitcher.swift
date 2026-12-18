@@ -12,6 +12,7 @@ protocol ScrollingOffsetCalculating: Sendable {
     func retainedImagesDuringOffset(from current: CGImage, to previous: CGImage) -> [CGImage]
     func projectedAdditionalBytesForOffset(from current: CGImage, to previous: CGImage) -> Int
     mutating func offset(from current: CGImage, to previous: CGImage) -> ScrollingOffset?
+    mutating func finishRegistration(accepted: Bool)
     mutating func reset()
 }
 
@@ -28,6 +29,7 @@ extension ScrollingOffsetCalculating {
         0
     }
 
+    mutating func finishRegistration(accepted _: Bool) {}
     mutating func reset() {}
 }
 
@@ -39,6 +41,7 @@ struct VisionScrollingOffsetCalculator: @unchecked Sendable, ScrollingOffsetCalc
 
     private let maxRegistrationDimension: Int
     private var cachedRegistrationImage: (source: CGImage, registration: RegistrationImage)?
+    private var pendingRegistrationImage: (source: CGImage, registration: RegistrationImage)?
 
     init(maxRegistrationDimension: Int = 900) {
         self.maxRegistrationDimension = maxRegistrationDimension
@@ -76,20 +79,30 @@ struct VisionScrollingOffsetCalculator: @unchecked Sendable, ScrollingOffsetCalc
             return nil
         }
 
-        cachedRegistrationImage = (source: current, registration: currentRegistrationImage)
+        // Keep the previous registration until the stitcher accepts the new strip.
+        pendingRegistrationImage = (source: current, registration: currentRegistrationImage)
         return ScrollingOffset(
             horizontal: observation.alignmentTransform.tx / currentRegistrationImage.scale,
             vertical: observation.alignmentTransform.ty / currentRegistrationImage.scale,
         )
     }
 
+    mutating func finishRegistration(accepted: Bool) {
+        if accepted, let pendingRegistrationImage {
+            cachedRegistrationImage = pendingRegistrationImage
+        }
+        pendingRegistrationImage = nil
+    }
+
     mutating func reset() {
         cachedRegistrationImage = nil
+        pendingRegistrationImage = nil
     }
 
     var retainedImagesForMemoryAccounting: [CGImage] {
-        guard let cachedRegistrationImage else { return [] }
-        return [cachedRegistrationImage.source, cachedRegistrationImage.registration.image]
+        [cachedRegistrationImage, pendingRegistrationImage]
+            .compactMap(\.self)
+            .flatMap { [$0.source, $0.registration.image] }
     }
 
     func retainedImagesDuringOffset(from _: CGImage, to previous: CGImage) -> [CGImage] {
@@ -292,6 +305,7 @@ actor ScrollingStitcher {
         }
 
         let offset = offsetCalculator.offset(from: image, to: previousAcceptedImage)
+        defer { offsetCalculator.finishRegistration(accepted: self.previousAcceptedImage === image) }
         let postRegistrationWorkingSet = projectedWorkingSet(
             outputByteCount: currentOutputByteCount,
             additionalRetainedByteCount: 0,

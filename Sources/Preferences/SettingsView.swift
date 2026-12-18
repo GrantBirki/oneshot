@@ -265,7 +265,7 @@ struct OutputSettingsPane: View {
 
     private func selectFolder(_ path: String) {
         guard settings.selectCustomFolder(path) else {
-            customDirectoryError = "Choose a writable folder."
+            customDirectoryError = "Custom saves are paused. Choose a writable folder or enter a path and press Return."
             return
         }
         customDirectoryError = nil
