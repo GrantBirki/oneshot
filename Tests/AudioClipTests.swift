@@ -15,6 +15,19 @@ final class AudioClipTests: XCTestCase {
         try super.tearDownWithError()
     }
 
+    func testGapChecksSoundOnBothSidesInTheSameChannel() throws {
+        // Silence, right-channel sound, left-channel sound, then quiet background noise.
+        var samples = [Float](repeating: 0, count: 9600 * 2)
+        for frame in 2400 ..< 4800 {
+            samples[frame * 2 + 1] = 0.1
+        }
+        for frame in 4800 ..< 9600 {
+            samples[frame * 2] = frame < 7200 ? 0.1 : 0.001
+        }
+        let clip = try makeClip(samples, gaps: [0, 1200, 2400, 3600, 4800, 6000, 7200, 8400, 9600])
+        XCTAssertEqual(clip.gapWindows, [3120 ..< 4080, 5520 ..< 6480])
+    }
+
     func testTrimPreservesEverySelectedSampleAcrossBufferBoundaries() throws {
         let frames = 18293
         var samples = (0 ..< frames * 2).map { Float($0) / Float(frames) }
@@ -86,7 +99,9 @@ final class AudioClipTests: XCTestCase {
         XCTAssertEqual(try readWave(recovered, channels: 1), [0.125])
     }
 
-    private func makeClip(_ samples: [Float], rate: Double = 48000, channels: UInt32 = 2) throws -> AudioClip {
+    private func makeClip(
+        _ samples: [Float], rate: Double = 48000, channels: UInt32 = 2, gaps: [Int64] = [],
+    ) throws -> AudioClip {
         let file = try AudioRecordingFile()
         let format = try XCTUnwrap(AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: channels, interleaved: true,
@@ -100,7 +115,7 @@ final class AudioClipTests: XCTestCase {
         )
         try output.write(from: buffer)
         output.close()
-        return try AudioClip(recording: file)
+        return try AudioClip(recording: file, gapFrames: gaps)
     }
 
     private func readWave(_ url: URL, rate: Double = 48000, channels: UInt32) throws -> [Float] {

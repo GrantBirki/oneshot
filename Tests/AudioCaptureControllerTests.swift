@@ -155,16 +155,22 @@ final class AudioCaptureControllerTests: XCTestCase {
         controller.cleanup()
     }
 
-    func testTimingChangeWarnsAtReviewWithoutStoppingRecording() async {
+    func testGapWarningFollowsTheTrimWithoutStoppingRecording() async {
         let controller = AudioCaptureController(settings: settings, recorder: recorder)
         await controller.perform(.record)
-        recorder.timingChanged = true
+        recorder.gapFrames = [512]
         recorder.onProgress?(1, 0.5)
         XCTAssertEqual(controller.state.phase, .recording)
         await controller.perform(.stop)
         XCTAssertEqual(controller.state.phase, .review)
         XCTAssertEqual(controller.state.totalFrames, 1024)
-        XCTAssertTrue(controller.state.message?.contains("gaps") == true)
+        XCTAssertNotNil(controller.state.displayedMessage)
+        for range: Range<Int64> in [0 ..< 512, 512 ..< 1024, 511 ..< 1024] {
+            await controller.perform(.trim(range))
+            XCTAssertNil(controller.state.displayedMessage)
+        }
+        await controller.perform(.trim(32 ..< 992))
+        XCTAssertNotNil(controller.state.displayedMessage)
         controller.cleanup()
     }
 
@@ -177,7 +183,7 @@ final class AudioCaptureControllerTests: XCTestCase {
         XCTAssertFalse(controller.hasUnsavedRecording)
 
         recorder.startError = nil
-        recorder.timingChanged = true
+        recorder.gapFrames = [512]
         recorder.stopError = .outputChanged
         await controller.perform(.record)
         await controller.perform(.stop)
@@ -321,7 +327,7 @@ final class AudioCaptureControllerTests: XCTestCase {
 
 @MainActor
 final class TestRecorder: AudioRecording {
-    var timingChanged = false
+    var gapFrames: [Int64] = []
     var onInterruption: ((String) -> Void)?
     var onProgress: ((TimeInterval, Float) -> Void)?
     var startError: AudioRecordingError?

@@ -11,15 +11,15 @@ final class AudioCaptureWriterTests: XCTestCase {
                 let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
                 let attributes = try FileManager.default.attributesOfItem(atPath: recording.url.path)
                 XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
-                writer.append(buffer.audioBufferList, at: timestamp(0))
-                writer.append(buffer.audioBufferList, at: timestamp(2))
+                writer.append(buffer.audioBufferList, at: timestamp(0, hostSeconds: 0))
+                writer.append(buffer.audioBufferList, at: timestamp(2, hostSeconds: 2 / rate))
                 XCTAssertEqual(writer.takePeak(), 1.5)
                 XCTAssertEqual(writer.takePeak(), 0)
                 writer.resetClock()
-                writer.append(buffer.audioBufferList, at: timestamp(rate))
+                writer.append(buffer.audioBufferList, at: timestamp(rate, hostSeconds: 1))
                 XCTAssertEqual(writer.elapsed, 6 / rate)
                 try writer.finish()
-                XCTAssertFalse(writer.timingChanged)
+                XCTAssertTrue(writer.gapFrames.isEmpty)
 
                 let file = try AVAudioFile(
                     forReading: recording.url, commonFormat: .pcmFormatFloat32, interleaved: true,
@@ -56,7 +56,7 @@ final class AudioCaptureWriterTests: XCTestCase {
             XCTAssertEqual(writer.elapsed, 10.0 / 48000)
             writer.resetClock()
             try writer.finish()
-            XCTAssertTrue(writer.timingChanged)
+            XCTAssertTrue(writer.gapFrames.isEmpty)
 
             let file = try AVAudioFile(forReading: recording.url, commonFormat: .pcmFormatFloat32, interleaved: true)
             XCTAssertEqual(file.length, 10)
@@ -66,6 +66,58 @@ final class AudioCaptureWriterTests: XCTestCase {
             let actual = UnsafeBufferPointer(start: data, count: Int(output.frameLength) * 2)
             XCTAssertEqual(actual.map(\.bitPattern), expected.map(\.bitPattern))
         }
+    }
+
+    func testConfirmedGapsUseSavedFramePositionsAndSurvivePause() throws {
+        for rate in [44100.0, 48000, 96000] {
+            let recording = try AudioRecordingFile()
+            let buffer = try stereoBuffer(rate: rate, interleaved: true)
+            let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+            writer.append(buffer.audioBufferList, at: timestamp(0, hostSeconds: 0))
+            // The sample clock reports 50 ms missing. The host clock agrees within 2 ms.
+            writer.append(buffer.audioBufferList, at: timestamp(2 + rate / 20, hostSeconds: 2 / rate + 0.052))
+            writer.resetClock()
+            writer.append(buffer.audioBufferList, at: timestamp(rate, hostSeconds: 1))
+            writer.append(buffer.audioBufferList, at: timestamp(rate + 2 + rate / 10, hostSeconds: 1.1 + 2 / rate))
+            try writer.finish()
+            XCTAssertEqual(writer.gapFrames, [2, 6])
+            XCTAssertEqual(try AVAudioFile(forReading: recording.url).length, 8)
+        }
+    }
+
+    func testSmallGapsClockResetsAndDisagreeingClocksAreQuiet() throws {
+        let recording = try AudioRecordingFile()
+        let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+        let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+        let gaps: [(sample: Double, host: Double)] = [
+            (0.049, 0.049), (0.051, 0.049), (0.049, 0.051),
+            (0.1, 0.106), (0.1, 0), (0, 0.1), (-0.1, 0.1), (0.1, -0.1),
+        ]
+        for gap in gaps {
+            writer.resetClock()
+            writer.append(buffer.audioBufferList, at: timestamp(48000, hostSeconds: 1))
+            let next = timestamp(48002 + 48000 * gap.sample, hostSeconds: 1 + 2.0 / 48000 + gap.host)
+            writer.append(buffer.audioBufferList, at: next)
+        }
+        try writer.finish()
+        XCTAssertTrue(writer.gapFrames.isEmpty)
+    }
+
+    func testMissingOrInvalidClockBreaksGapDetectionUntilTheNextValidPair() throws {
+        let recording = try AudioRecordingFile()
+        let buffer = try stereoBuffer(rate: 48000, interleaved: true)
+        let writer = try AudioCaptureWriter(url: recording.url, format: buffer.format.streamDescription.pointee)
+        var hostOnly = timestamp(48000, hostSeconds: 1)
+        hostOnly.mFlags = .hostTimeValid
+        for invalid in [timestamp(48000), hostOnly, timestamp(.nan, hostSeconds: 1)] {
+            writer.resetClock()
+            writer.append(buffer.audioBufferList, at: timestamp(0, hostSeconds: 0))
+            writer.append(buffer.audioBufferList, at: invalid)
+            writer.append(buffer.audioBufferList, at: timestamp(96000, hostSeconds: 2))
+            writer.append(buffer.audioBufferList, at: timestamp(144_000, hostSeconds: 3))
+        }
+        try writer.finish()
+        XCTAssertEqual(writer.gapFrames, [6, 14, 22])
     }
 
     func testOutputChangeStillStopsAfterClockReset() throws {
@@ -172,10 +224,14 @@ final class AudioCaptureWriterTests: XCTestCase {
         return buffer
     }
 
-    private func timestamp(_ sample: Double) -> AudioTimeStamp {
+    private func timestamp(_ sample: Double, hostSeconds: Double? = nil) -> AudioTimeStamp {
         var time = AudioTimeStamp()
         time.mSampleTime = sample
         time.mFlags = .sampleTimeValid
+        if let hostSeconds {
+            time.mHostTime = AVAudioTime.hostTime(forSeconds: 100_000) + AVAudioTime.hostTime(forSeconds: hostSeconds)
+            time.mFlags.insert(.hostTimeValid)
+        }
         return time
     }
 }
