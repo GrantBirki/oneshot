@@ -68,7 +68,7 @@ final class AudioRecorder {
     private var removeObservers: [() -> Void] = []
     private var timer: Timer?
     private var running = false
-    private(set) var timingChanged = false
+    private(set) var gapFrames: [Int64] = []
 
     isolated deinit {
         try? stop()
@@ -76,7 +76,7 @@ final class AudioRecorder {
 
     func start(at url: URL, source: AudioSource, microphoneUID: String?) throws {
         guard device == nil else { return }
-        timingChanged = false
+        gapFrames = []
         do {
             if source.includesMicrophone {
                 microphone = try AudioSource.microphoneDevice(uid: microphoneUID)
@@ -145,7 +145,7 @@ final class AudioRecorder {
         tap = nil
         defer { writer = nil }
         try writer?.finish()
-        timingChanged = writer?.timingChanged ?? false
+        gapFrames = writer?.gapFrames ?? []
     }
 
     private func makeTap(output: AudioHardwareDevice) throws -> AudioHardwareTap {

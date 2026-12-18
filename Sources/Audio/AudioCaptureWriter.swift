@@ -10,8 +10,9 @@ final class AudioCaptureWriter: @unchecked Sendable {
     private let format: AudioStreamBasicDescription
     private let mixer: AudioMixer?
     private var file: ExtAudioFileRef?
-    private var nextSampleTime: Float64?
-    private(set) var timingChanged = false
+    private let hostTicksPerSecond = Double(AVAudioTime.hostTime(forSeconds: 1))
+    private var previous: (time: AudioTimeStamp, frames: UInt32)?
+    private(set) var gapFrames: [Int64] = []
     private let frameCount = Atomic<Int64>(0)
     private let peak = Atomic<UInt32>(0)
     private let failureCode = Atomic<UInt8>(0)
@@ -21,6 +22,8 @@ final class AudioCaptureWriter: @unchecked Sendable {
         microphoneFormat: AudioStreamBasicDescription? = nil, maxFrames: Int = 0,
     ) throws {
         self.url = url
+        // Reserve once. Never grow the marker buffer on the realtime thread.
+        gapFrames.reserveCapacity(1024)
         guard format.isCapturePCM else { throw AudioRecordingError.unsupportedFormat }
         var diskFormat = format
         diskFormat.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
@@ -69,7 +72,7 @@ final class AudioCaptureWriter: @unchecked Sendable {
     }
 
     func resetClock() {
-        nextSampleTime = nil
+        previous = nil
     }
 
     func append(_ input: UnsafePointer<AudioBufferList>, at time: AudioTimeStamp) {
@@ -97,17 +100,6 @@ final class AudioCaptureWriter: @unchecked Sendable {
         }
         guard bytes.isMultiple(of: format.mBytesPerFrame) else { return fail(.discontinuity) }
         let frames = bytes / format.mBytesPerFrame
-        if time.mFlags.contains(.sampleTimeValid), time.mSampleTime.isFinite {
-            if let nextSampleTime, abs(nextSampleTime - time.mSampleTime) >= 1 {
-                // Waking an idle output can reset the tap's clock. Keep the delivered
-                // samples in order. The jump alone cannot tell us how much audio was lost.
-                timingChanged = true
-            }
-            nextSampleTime = time.mSampleTime + Double(frames)
-        } else {
-            nextSampleTime = nil
-        }
-
         var maximum: Float = 0
         for buffer in buffers {
             guard let data = buffer.mData, buffer.mDataByteSize == bytes,
@@ -120,7 +112,32 @@ final class AudioCaptureWriter: @unchecked Sendable {
         guard ExtAudioFileWriteAsync(file, frames, input) == noErr else { return fail(.writeFailed) }
         // Nonnegative Float bit patterns sort in the same order as their magnitudes.
         _ = peak.max(maximum.bitPattern, ordering: .relaxed)
-        _ = frameCount.wrappingAdd(Int64(frames), ordering: .relaxed)
+        let start = frameCount.wrappingAdd(Int64(frames), ordering: .relaxed).oldValue
+        trackGap(at: start, time: time, frames: frames)
+    }
+
+    private func trackGap(at start: Int64, time: AudioTimeStamp, frames: UInt32) {
+        guard time.mFlags.contains([.sampleTimeValid, .hostTimeValid]),
+              time.mSampleTime.isFinite, time.mHostTime > 0
+        else {
+            resetClock()
+            return
+        }
+        defer { previous = (time, frames) }
+        guard let previous, time.mHostTime > previous.time.mHostTime,
+              gapFrames.count < gapFrames.capacity
+        else { return }
+
+        // A speaker waking can reset sample time without losing any audio. Require the
+        // host timestamps of the input buffers to corroborate at least 50 ms of missing audio.
+        let rate = format.mSampleRate
+        let minimumGap = 0.05 * rate
+        let sampleGap = time.mSampleTime - previous.time.mSampleTime - Double(previous.frames)
+        guard sampleGap >= minimumGap else { return }
+        let elapsed = Double(time.mHostTime - previous.time.mHostTime) / hostTicksPerSecond
+        let hostGap = (elapsed * rate).rounded() - Double(previous.frames)
+        guard hostGap >= minimumGap, abs(hostGap - sampleGap) <= 0.005 * rate else { return }
+        gapFrames.append(start)
     }
 
     func finish() throws {

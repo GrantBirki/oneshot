@@ -23,13 +23,23 @@ struct AudioPanelState {
     var sampleRate: Double = 0
     var totalFrames: Int64 = 0
     var selection: Range<Int64> = 0 ..< 0
+    var gapWindows: [Range<Int64>] = []
     var playhead: Int64 = 0
     var message: String?
     var saveFailed = false
     var playbackFailed = false
 
     var displayedMessage: String? {
-        playbackFailed ? "Couldn't play this clip. Check your sound output and try again." : message
+        if playbackFailed {
+            return "Couldn't play this clip. Check your sound output and try again."
+        }
+        if let message {
+            return message
+        }
+        guard isReviewing, gapWindows.contains(where: {
+            selection.lowerBound <= $0.lowerBound && $0.upperBound <= selection.upperBound
+        }) else { return nil }
+        return "Some audio may be missing in this selection."
     }
 
     var isBusy: Bool {

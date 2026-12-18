@@ -10,14 +10,45 @@ struct AudioClip: Sendable {
     let sampleRate: Double
     let totalFrames: Int64
     let peaks: [Float]
+    let gapWindows: [Range<Int64>]
 
-    init(recording: AudioRecordingFile) throws {
+    init(recording: AudioRecordingFile, gapFrames: [Int64] = []) throws {
         let input = try AVAudioFile(forReading: recording.url, commonFormat: .pcmFormatFloat32, interleaved: true)
         guard input.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
         self.recording = recording
         sampleRate = input.processingFormat.sampleRate
         totalFrames = input.length
         peaks = try Self.waveform(from: input)
+        gapWindows = Self.audibleGaps(in: input, at: gapFrames)
+    }
+
+    /// Only flag a break in ongoing sound. Require at least -40 dBFS RMS in the
+    /// same channel for the 10 ms on either side, and keep both windows inside the trim.
+    private static func audibleGaps(in input: AVAudioFile, at frames: [Int64]) -> [Range<Int64>] {
+        guard !frames.isEmpty else { return [] }
+        let span = Int64((input.processingFormat.sampleRate * 0.01).rounded())
+        guard span > 0, let count = AVAudioFrameCount(exactly: 2 * span),
+              let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: count)
+        else { return [] }
+        let channels = Int(input.processingFormat.channelCount)
+        return frames.compactMap { frame in
+            guard frame >= span, frame <= input.length - span else { return nil }
+            input.framePosition = frame - span
+            guard (try? input.read(into: buffer, frameCount: count)) != nil,
+                  buffer.frameLength == count, let samples = buffer.floatChannelData?[0]
+            else { return nil }
+
+            for channel in 0 ..< channels {
+                var before: Float = 0
+                var after: Float = 0
+                vDSP_rmsqv(samples + channel, channels, &before, vDSP_Length(span))
+                vDSP_rmsqv(samples + channel + Int(span) * channels, channels, &after, vDSP_Length(span))
+                if before >= 0.01, after >= 0.01 {
+                    return (frame - span) ..< (frame + span)
+                }
+            }
+            return nil
+        }
     }
 
     func save(_ selection: Range<Int64>, in directory: SaveDirectory, filename: String) throws -> URL {

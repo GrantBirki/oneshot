@@ -42,7 +42,7 @@ OneShot starts with `System Audio` and remembers the last mode you choose in the
 
 In Settings → Capture → Capture Audio, drag `Panel transparency` to adjust the background in 1% increments. The default is 55%. OneShot remembers your choice and keeps it when you switch to another app. At 0% the background is solid. At 100% clear glass lets more of the desktop show through, with a light tint to keep the waveform and controls readable. Turning on Reduce Transparency in macOS keeps the panel solid without changing your saved setting.
 
-System Audio includes notification sounds played through the selected output. If the audio clock jumps, OneShot keeps recording and asks you to listen for gaps during review.
+System Audio includes notification sounds played through the selected output. A clock reset alone does not trigger a warning. The review panel flags likely gaps in the selected audio. Trimming out a gap clears its warning.
 
 The checkmark saves the selected audio as `audio_<timestamp>.wav` in your save location. If saving fails, the panel keeps your selection and offers Retry and Save As.
 
