@@ -7,26 +7,43 @@ final class SelectionOverlayState {
     let dimmingMode: SelectionDimmingMode
     let selectionDimmingColor: NSColor
 
-    init(showSelectionCoordinates: Bool, dimmingMode: SelectionDimmingMode, selectionDimmingColor: NSColor) {
+    private let displays: [(frame: CGRect, scale: CGFloat)]
+
+    init(
+        showSelectionCoordinates: Bool,
+        dimmingMode: SelectionDimmingMode,
+        selectionDimmingColor: NSColor,
+        displays: [(frame: CGRect, scale: CGFloat)] = [],
+    ) {
+        self.displays = displays
         self.showSelectionCoordinates = showSelectionCoordinates
         self.dimmingMode = dimmingMode
         self.selectionDimmingColor = selectionDimmingColor
     }
 
-    var rect: CGRect? {
+    private var selection: (rect: CGRect, scale: CGFloat)? {
         guard let start, let current else { return nil }
-        return CGRect(
+        let raw = CGRect(
             x: min(start.x, current.x),
             y: min(start.y, current.y),
             width: abs(start.x - current.x),
             height: abs(start.y - current.y),
         )
+        let scale = displays.reduce(CGFloat(1)) { scale, display in
+            let intersection = raw.intersection(display.frame)
+            return intersection.isEmpty ? scale : max(scale, display.scale)
+        }
+        return (ScreenCaptureCoordinateConverter.pixelAligned(raw, scale: scale), scale)
+    }
+
+    var rect: CGRect? {
+        selection?.rect
     }
 
     var selectionSizeText: String? {
-        guard showSelectionCoordinates, let start, let current else { return nil }
-        let width = Int(abs(current.x - start.x).rounded())
-        let height = Int(abs(current.y - start.y).rounded())
-        return "\(width) x \(height)"
+        guard showSelectionCoordinates, let selection else { return nil }
+        let width = Int((selection.rect.width * selection.scale).rounded())
+        let height = Int((selection.rect.height * selection.scale).rounded())
+        return "\(width) x \(height) px"
     }
 }

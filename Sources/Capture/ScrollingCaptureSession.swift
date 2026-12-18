@@ -6,6 +6,8 @@ enum ScrollingCompletionReason: Equatable, Sendable {
     case userStopped
     case limitReached
     case captureFailed
+    case alignmentLost
+    case displayChanged
     case cancelled
 }
 
@@ -34,6 +36,7 @@ final class ScrollingCaptureSession {
     private let makeFrameCapture: @Sendable (CGRect) async -> ScrollingFrameCapture?
     private let clock: ScrollingSessionClock
     private var captureTask: Task<Void, Never>?
+    private var sleepTask: Task<Void, Never>?
     private var captureRect: CGRect = .zero
     private var onFinish: ((ScrollingCaptureResult) -> Void)?
     private var requestedCompletionReason: ScrollingCompletionReason?
@@ -48,7 +51,7 @@ final class ScrollingCaptureSession {
                 return nil
             }
             return {
-                await ScreenCaptureService.captureScrolling(context: context)
+                await ScreenCaptureService.captureFrame(context: context)
             }
         },
     ) {
@@ -99,76 +102,93 @@ final class ScrollingCaptureSession {
     }
 
     func stop() {
-        requestStop(reason: .userStopped)
+        guard isActive, requestedCompletionReason == nil else { return }
+        requestedCompletionReason = .userStopped
+        sleepTask?.cancel()
+    }
+
+    func stopAndWait(timeout: Duration) async -> Bool {
+        guard let captureTask else { return true }
+        stop()
+        return await TaskCompletionRace.wait(for: captureTask, timeout: timeout)
+    }
+
+    func displayChanged() {
+        interrupt(reason: .displayChanged)
     }
 
     func cancel() {
-        requestStop(reason: .cancelled)
+        interrupt(reason: .cancelled)
     }
 
-    private func requestStop(reason: ScrollingCompletionReason) {
-        guard captureTask != nil, requestedCompletionReason != .cancelled else { return }
+    private func interrupt(reason: ScrollingCompletionReason) {
+        guard isActive, requestedCompletionReason != .cancelled else { return }
         requestedCompletionReason = reason
+        sleepTask?.cancel()
         captureTask?.cancel()
     }
 
     private func captureLoop() async {
         await stitcher.reset()
-        guard let captureFrame = await makeFrameCapture(captureRect), !Task.isCancelled else {
-            finish(with: nil, reason: requestedCompletionReason ?? .captureFailed)
+        guard !Task.isCancelled, let captureFrame = await makeFrameCapture(captureRect) else {
+            finish(with: nil, reason: Task.isCancelled ? requestedCompletionReason ?? .cancelled : .captureFailed)
             return
         }
 
-        var consecutiveFailures = 0
-        var completionReason: ScrollingCompletionReason?
-
-        while !Task.isCancelled {
-            let startedAt = clock.now()
-            if let image = await captureFrame(), !Task.isCancelled || requestedCompletionReason == .userStopped {
-                let status = await stitcher.add(image)
-                switch status {
-                case .accepted,
-                     .ignored(.noMovement),
-                     .ignored(.reverseMovement),
-                     .ignored(.horizontalDrift),
-                     .ignored(.discontinuousMovement):
-                    consecutiveFailures = 0
-                case .ignored(.registrationFailed), .ignored(.incompatibleFrame):
-                    consecutiveFailures += 1
-                case .limitReached:
-                    completionReason = .limitReached
-                }
-            } else if !Task.isCancelled {
-                consecutiveFailures += 1
-            }
-
-            if completionReason != nil {
-                break
-            }
-            if consecutiveFailures >= maximumConsecutiveFailures {
-                AppLog.capture.warning("Scrolling capture stopped after repeated frame failures")
-                completionReason = .captureFailed
-                break
-            }
-            await sleepAfterFrame(startedAt: startedAt)
-        }
-
+        let completionReason = await collectFrames(captureFrame)
         let signpostID = AppSignpost.begin("Scrolling final composition")
         let finalImage = await stitcher.finish()
         AppSignpost.end("Scrolling final composition", id: signpostID)
-        let reason: ScrollingCompletionReason = if requestedCompletionReason == .cancelled {
-            .cancelled
-        } else {
-            completionReason ?? requestedCompletionReason ?? .cancelled
-        }
+        let reason = Task.isCancelled ? requestedCompletionReason ?? .cancelled : completionReason
         finish(with: finalImage, reason: reason)
+    }
+
+    private func collectFrames(_ captureFrame: ScrollingFrameCapture) async -> ScrollingCompletionReason {
+        var consecutiveFailures = 0
+        while !Task.isCancelled {
+            // Stop wakes the timer but never cancels a frame. Sample once after the request,
+            // even if the previous screenshot or its registration was still in flight.
+            let finalFrame = requestedCompletionReason == .userStopped
+            let startedAt = clock.now()
+            let image = await captureFrame()
+            guard !Task.isCancelled else { break }
+
+            let failure: ScrollingCompletionReason?
+            if let image {
+                switch await stitcher.add(image) {
+                case .accepted, .ignored(.noMovement), .ignored(.reverseMovement):
+                    failure = nil
+                case .ignored(.horizontalDrift), .ignored(.discontinuousMovement):
+                    failure = .alignmentLost
+                case .ignored(.registrationFailed), .ignored(.incompatibleFrame):
+                    failure = .captureFailed
+                case .limitReached:
+                    return .limitReached
+                }
+            } else {
+                failure = .captureFailed
+            }
+
+            if finalFrame {
+                return failure ?? .userStopped
+            }
+            consecutiveFailures = failure == nil ? 0 : consecutiveFailures + 1
+            if let failure, consecutiveFailures >= maximumConsecutiveFailures {
+                return failure
+            }
+            await sleepAfterFrame(startedAt: startedAt)
+        }
+        return .cancelled
     }
 
     private func sleepAfterFrame(startedAt: ContinuousClock.Instant) async {
         let elapsed = startedAt.duration(to: clock.now())
         let remaining = targetFrameInterval - elapsed
-        guard remaining > .zero else { return }
-        await clock.sleep(remaining)
+        guard requestedCompletionReason == nil, remaining > .zero else { return }
+        let timer = Task { await clock.sleep(remaining) }
+        sleepTask = timer
+        await timer.value
+        sleepTask = nil
     }
 
     private func finish(with image: CGImage?, reason: ScrollingCompletionReason) {
@@ -181,7 +201,11 @@ final class ScrollingCaptureSession {
         case .limitReached:
             AccessibilityAnnouncer.announce("Scrolling capture stopped at the size limit")
         case .captureFailed:
-            AccessibilityAnnouncer.announce("Scrolling capture stopped after repeated capture failures")
+            AccessibilityAnnouncer.announce("Scrolling capture could not capture the next frame")
+        case .alignmentLost:
+            AccessibilityAnnouncer.announce("Scrolling capture could not match the next frame")
+        case .displayChanged:
+            AccessibilityAnnouncer.announce("Scrolling capture stopped because the display changed")
         case .userStopped:
             AccessibilityAnnouncer.announce("Scrolling capture stopped")
         case .cancelled:

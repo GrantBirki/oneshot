@@ -147,7 +147,7 @@ final class ScrollingCaptureSessionTests: XCTestCase {
         await fulfillment(of: [finished], timeout: 2)
     }
 
-    func testStopIncludesSuccessfulLastFrameAlreadyInFlight() async {
+    func testStopIncludesInFlightAndFinalFrames() async {
         let probe = SuspendedScrollingFrameCapture(pauseOnFrame: 2)
         let finished = expectation(description: "In-flight last frame kept")
         let stitcher = ScrollingStitcher(offsetCalculator: SessionOffsetCalculator(vertical: 2))
@@ -157,7 +157,7 @@ final class ScrollingCaptureSessionTests: XCTestCase {
 
         session.start(rect: CGRect(x: 0, y: 0, width: 4, height: 4)) { result in
             XCTAssertEqual(result.reason, .userStopped)
-            XCTAssertEqual(result.image?.height, 6)
+            XCTAssertEqual(result.image?.height, 8)
             finished.fulfill()
         }
 
@@ -165,6 +165,60 @@ final class ScrollingCaptureSessionTests: XCTestCase {
         session.stop()
         await probe.resume()
 
+        await fulfillment(of: [finished], timeout: 2)
+    }
+
+    func testQuitWakesTimerAndWaitsForFinalFrameAndCallback() async {
+        let sleeping = expectation(description: "Waiting between frames")
+        let clock = ScrollingSessionClock(
+            now: { ContinuousClock.now },
+            sleep: { duration in
+                sleeping.fulfill()
+                try? await Task.sleep(for: duration)
+            },
+        )
+        let stitcher = ScrollingStitcher(offsetCalculator: SessionOffsetCalculator(vertical: 2))
+        let session = ScrollingCaptureSession(captureInterval: 60, stitcher: stitcher, clock: clock) { _ in
+            makeSolidProbeImage()
+        }
+        var output: ScrollingCaptureResult?
+        session.start(rect: CGRect(x: 0, y: 0, width: 4, height: 4)) { output = $0 }
+
+        await fulfillment(of: [sleeping], timeout: 2)
+        let completed = await session.stopAndWait(timeout: .seconds(2))
+        XCTAssertTrue(completed)
+        XCTAssertEqual(output?.reason, .userStopped)
+        XCTAssertEqual(output?.image?.height, 6)
+    }
+
+    func testDisplayChangeRejectsInFlightFrameButPreservesEarlierContent() async {
+        let probe = SuspendedScrollingFrameCapture(pauseOnFrame: 2)
+        let session = ScrollingCaptureSession(
+            stitcher: ScrollingStitcher(offsetCalculator: SessionOffsetCalculator(vertical: 2)),
+            clock: .immediateForTesting,
+        ) { _ in await probe.capture() }
+        var output: ScrollingCaptureResult?
+        session.start(rect: CGRect(x: 0, y: 0, width: 4, height: 4)) { output = $0 }
+        await probe.waitUntilPaused()
+        session.displayChanged()
+        await probe.resume()
+        let completed = await session.stopAndWait(timeout: .seconds(2))
+        XCTAssertTrue(completed)
+        XCTAssertEqual(output?.reason, .displayChanged)
+        XCTAssertEqual(output?.image?.height, 4)
+    }
+
+    func testLostOverlapStopsWithPartialResult() async {
+        let finished = expectation(description: "Lost overlap")
+        let session = ScrollingCaptureSession(
+            stitcher: ScrollingStitcher(offsetCalculator: SessionOffsetCalculator(vertical: 4)),
+            clock: .immediateForTesting,
+        ) { _ in makeSolidProbeImage() }
+        session.start(rect: CGRect(x: 0, y: 0, width: 4, height: 4)) { result in
+            XCTAssertEqual(result.reason, .alignmentLost)
+            XCTAssertEqual(result.image?.height, 4)
+            finished.fulfill()
+        }
         await fulfillment(of: [finished], timeout: 2)
     }
 
@@ -249,9 +303,7 @@ private actor SuspendedScrollingFrameCapture {
 
     func waitUntilPaused() async {
         guard pausedFrame == nil else { return }
-        await withCheckedContinuation { continuation in
-            pauseWaiter = continuation
-        }
+        await withCheckedContinuation { pauseWaiter = $0 }
     }
 
     func resume() {
@@ -278,9 +330,7 @@ private actor ScrollingCaptureProbe {
 
     func waitForCaptures(_ count: Int) async {
         guard captures < count else { return }
-        await withCheckedContinuation { continuation in
-            waiters.append((count, continuation))
-        }
+        await withCheckedContinuation { waiters.append((count, $0)) }
     }
 
     func snapshot() -> (captures: Int, maxInFlight: Int) {
@@ -316,9 +366,7 @@ private actor ScrollingFrameCaptureFactory {
 
     func waitForFrames(_ count: Int) async {
         guard frameCalls < count else { return }
-        await withCheckedContinuation { continuation in
-            waiters.append((count, continuation))
-        }
+        await withCheckedContinuation { waiters.append((count, $0)) }
     }
 
     func snapshot() -> Snapshot {
@@ -335,14 +383,13 @@ private actor ScrollingFrameCaptureFactory {
 }
 
 private func makeSolidProbeImage() -> CGImage {
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
     let context = CGContext(
         data: nil,
         width: 4,
         height: 4,
         bitsPerComponent: 8,
         bytesPerRow: 4 * 4,
-        space: colorSpace,
+        space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
     )!
     context.setFillColor(NSColor.systemBlue.cgColor)

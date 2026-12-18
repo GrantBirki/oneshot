@@ -1,10 +1,40 @@
 import CoreGraphics
 import Dispatch
+import ImageIO
 @testable import OneShot
 import XCTest
 
 @MainActor
 final class ScrollingCaptureFinalizationTests: XCTestCase {
+    func testQuittingDuringScrollingSavesTheFinalScreenshot() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.autoCopyToClipboard = false
+        settings.shutterSoundEnabled = false
+        settings.previewEnabled = false
+        settings.saveLocationOption = .custom
+        XCTAssertTrue(settings.selectCustomFolder(directory.path))
+
+        let session = ScrollingCaptureSession { _ in makeFinalizationFrame() }
+        let manager = CaptureManager(settings: settings, scrollingCaptureSession: session)
+        XCTAssertTrue(manager.startScrollingSession(rect: CGRect(x: 0, y: 0, width: 4, height: 4)))
+        XCTAssertTrue(manager.hasPendingTerminationWork)
+        let ready = await manager.prepareForTermination()
+        XCTAssertTrue(ready)
+        XCTAssertFalse(manager.hasPendingTerminationWork)
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let saved = try XCTUnwrap(files.first { $0.pathExtension == "png" })
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(saved as CFURL, nil))
+        XCTAssertEqual(CGImageSourceCreateImageAtIndex(source, 0, nil)?.height, 4)
+    }
+
     func testCancellationOverridesSizeLimitDuringFinalization() async {
         await assertFinalizationResult(verticalOffset: 2, expectedReason: .cancelled) { $0.cancel() }
     }

@@ -36,7 +36,11 @@ Selection overlay:
 
 - The size label next to the cursor can be toggled in Settings.
 
-Scrolling capture is intentionally downward-only. Reverse movement is ignored instead of removing previously captured content. If capture reaches its pixel or memory safety limit, or repeated frame capture fails, OneShot returns the best valid partial screenshot and explains why it stopped.
+Scroll slowly enough that consecutive views overlap. OneShot matches the moving content and ignores upward scrolling. Fixed toolbars and footers can stay in the selection. If the page is animated or repetitive, try selecting just the scrolling text.
+
+Stop takes one last frame. Quitting finishes the capture using your output settings. If OneShot loses its place, the display layout changes, or the capture hits a size limit, OneShot keeps the content it could match and explains why it stopped.
+
+On mixed-resolution displays, the screenshot uses the highest pixel density and repeats pixels from lower-density screens to preserve sharp edges. If the combined image exceeds 100 megapixels, capture one display at a time or select a smaller area.
 
 ## Capture Audio
 

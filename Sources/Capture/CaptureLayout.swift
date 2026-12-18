@@ -37,64 +37,46 @@ struct CaptureLayout: Equatable {
             return nil
         }
 
-        let pointBounds = inputs.dropFirst().reduce(first.pointRect) { bounds, input in
+        let bounds = inputs.dropFirst().reduce(first.pointRect) { bounds, input in
             bounds.union(input.pointRect)
         }
         let outputScale = inputs.reduce(first.nativeScale) { scale, input in
             max(scale, input.nativeScale)
         }
-        guard pointBounds.width.isFinite,
-              pointBounds.height.isFinite,
-              pointBounds.width > 0,
-              pointBounds.height > 0
-        else {
-            return nil
-        }
+        let pointBounds = ScreenCaptureCoordinateConverter.pixelAligned(bounds, scale: outputScale)
+        guard !exceedsCaptureLimit(rect: pointBounds, scale: outputScale) else { return nil }
+        let pixelSize = CGSize(width: pointBounds.width * outputScale, height: pointBounds.height * outputScale)
 
-        let pixelWidth = outerPixelEdge(pointBounds.width, scale: outputScale)
-        let pixelHeight = outerPixelEdge(pointBounds.height, scale: outputScale)
-        guard pixelWidth > 0, pixelHeight > 0 else { return nil }
+        var placements: [CaptureLayoutPlacement] = []
+        for input in inputs {
+            let native = ScreenCaptureCoordinateConverter.pixelAligned(input.pointRect, scale: input.nativeScale)
+            guard (native.width * input.nativeScale).rounded() == input.pixelSize.width,
+                  (native.height * input.nativeScale).rounded() == input.pixelSize.height
+            else { return nil }
 
-        let placements = inputs.map { input in
-            let left = innerPixelEdge(input.pointRect.minX - pointBounds.minX, scale: outputScale)
-            let right = input.pointRect.maxX == pointBounds.maxX
-                ? pixelWidth
-                : innerPixelEdge(input.pointRect.maxX - pointBounds.minX, scale: outputScale)
-
-            // Screens use AppKit's bottom-left point coordinates, while captured images
-            // are composed in top-to-bottom display order.
-            let topDistance = pointBounds.maxY - input.pointRect.maxY
-            let bottomDistance = pointBounds.maxY - input.pointRect.minY
-            let top = innerPixelEdge(topDistance, scale: outputScale)
-            let bottom = input.pointRect.minY == pointBounds.minY
-                ? pixelHeight
-                : innerPixelEdge(bottomDistance, scale: outputScale)
-
-            return CaptureLayoutPlacement(
-                pointRect: input.pointRect,
-                pixelRect: CGRect(
-                    x: left,
-                    y: pixelHeight - bottom,
-                    width: max(0, right - left),
-                    height: max(0, bottom - top),
-                ),
+            // Draw every native pixel at the same scale. A 1x display may extend half a
+            // point beyond a 2x selection edge. The canvas clips that excess.
+            let pixelRect = CGRect(
+                x: ((native.minX - pointBounds.minX) * outputScale).rounded(),
+                y: ((native.minY - pointBounds.minY) * outputScale).rounded(),
+                width: (native.width * outputScale).rounded(),
+                height: (native.height * outputScale).rounded(),
             )
+            placements.append(CaptureLayoutPlacement(pointRect: input.pointRect, pixelRect: pixelRect))
         }
 
         return CaptureLayout(
             pointBounds: pointBounds,
             outputScale: outputScale,
-            pixelSize: CGSize(width: pixelWidth, height: pixelHeight),
+            pixelSize: pixelSize,
             placements: placements,
         )
     }
 
-    private static func innerPixelEdge(_ pointDistance: CGFloat, scale: CGFloat) -> CGFloat {
-        (pointDistance * scale).rounded(.down)
-    }
-
-    private static func outerPixelEdge(_ pointDistance: CGFloat, scale: CGFloat) -> CGFloat {
-        (pointDistance * scale).rounded(.up)
+    static func exceedsCaptureLimit(rect: CGRect, scale: CGFloat) -> Bool {
+        // A 100 MP canvas alone costs 400 MB before the source images and PNG encoder.
+        let pixels = (rect.width * scale).rounded(.up) * (rect.height * scale).rounded(.up)
+        return !pixels.isFinite || pixels > 100_000_000
     }
 }
 
@@ -161,7 +143,7 @@ enum ScrollingCapturePreflight {
 
         switch intersectingDisplayCount {
         case 1:
-            return .ready
+            return screenFrames.contains { $0.contains(rect) } ? .ready : .invalidSelection
         case 2...:
             return .multipleDisplays
         default:
