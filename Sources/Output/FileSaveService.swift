@@ -42,10 +42,11 @@ enum FileSaveService {
             let file = try makeStagingFile(in: staging)
             defer { unlinkat(staging, "image", 0) }
             try write(file)
+            let written = try PinnedFile(file)
             if collision != .uniqueName {
                 try verify(parent, at: directory.url.path)
-                if let original {
-                    try verify(original, at: filename, in: parent)
+                if let original, try !original.matches(directory: parent.fileDescriptor, name: filename) {
+                    throw CocoaError(.fileWriteFileExists)
                 }
             }
             let flags = original == nil ? UInt32(RENAME_EXCL) : 0
@@ -57,11 +58,11 @@ enum FileSaveService {
                 return false
             }
             let url = directory.url.appendingPathComponent(name)
-            return try SavedScreenshot(url: url, directory: parent, file: file)
+            return try SavedScreenshot(url: url, directory: parent, file: written)
         }
     }
 
-    private static func fileToReplace(_ name: String, in parent: FileHandle) throws -> FileHandle? {
+    private static func fileToReplace(_ name: String, in parent: FileHandle) throws -> PinnedFile? {
         // Pin the chosen file so a replacement cannot reuse its inode during a long export.
         let descriptor = openat(parent.fileDescriptor, name, O_EVTONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard descriptor >= 0 else {
@@ -70,15 +71,14 @@ enum FileSaveService {
             }
             throw POSIXError.current
         }
-        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        return try PinnedFile(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
     }
 
-    private static func verify(_ handle: FileHandle, at path: String, in parent: FileHandle? = nil) throws {
+    private static func verify(_ handle: FileHandle, at path: String) throws {
         var original = stat()
         var current = stat()
-        let flags = parent == nil ? 0 : AT_SYMLINK_NOFOLLOW
         guard fstat(handle.fileDescriptor, &original) == 0,
-              fstatat(parent?.fileDescriptor ?? AT_FDCWD, path, &current, flags) == 0
+              stat(path, &current) == 0
         else { throw POSIXError.current }
         guard original.st_dev == current.st_dev, original.st_ino == current.st_ino else {
             throw CocoaError(.fileWriteFileExists)

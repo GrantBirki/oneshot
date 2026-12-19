@@ -51,7 +51,18 @@ struct AudioStreamLayout: Equatable, Sendable {
 }
 
 @MainActor
-final class AudioRecorder {
+protocol AudioRecording: AnyObject {
+    var gapFrames: [Int64] { get }
+    var onInterruption: ((String) -> Void)? { get set }
+    var onProgress: ((TimeInterval, Float) -> Void)? { get set }
+    func start(at url: URL, source: AudioSource, microphoneUID: String?) throws
+    func pause() throws
+    func resume() throws
+    func stop() throws
+}
+
+@MainActor
+final class AudioRecorder: AudioRecording {
     var onInterruption: ((String) -> Void)?
     var onProgress: ((_ elapsed: TimeInterval, _ peak: Float) -> Void)?
 

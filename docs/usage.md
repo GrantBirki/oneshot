@@ -36,7 +36,7 @@ Selection overlay:
 
 - The size label next to the cursor can be toggled in Settings.
 
-Scroll slowly enough that consecutive views overlap. OneShot matches the moving content and ignores upward scrolling. Fixed toolbars and footers can stay in the selection. If the page is animated or repetitive, try selecting just the scrolling text.
+Scroll slowly enough that consecutive views overlap. OneShot matches the moving content and ignores upward scrolling. Fixed toolbars and footers can stay in the selection. OneShot can match scrolling beside a fixed sidebar, though the sidebar may repeat in the image. If the page is animated or repetitive, try selecting just the scrolling text.
 
 Stop takes one last frame. Quitting finishes the capture using your output settings. If OneShot loses its place, the display layout changes, or the capture hits a size limit, OneShot keeps the content it could match and explains why it stopped.
 
@@ -60,11 +60,11 @@ System audio includes notifications routed to your current output and excludes O
 
 OneShot saves a 32-bit float WAV. A single source keeps the sample rate, channels and levels delivered by Core Audio. **System + Mic** syncs the microphone to the system audio and mixes both at half gain into one file. Use a mono mic or one with the same channel count as your output. Trimming copies the selected samples without resampling.
 
-OneShot keeps recording through audio clock resets. During review, it warns only when two timestamps agree that at least 50 milliseconds may be missing and the selection includes sound on both sides. Trimming out the break clears the warning. Short or quiet gaps can go undetected. OneShot saves the samples it receives in order without adding silence.
+OneShot keeps recording through audio clock resets. During review, it warns only when two timestamps agree that at least 50 milliseconds may be missing and the selection includes sound on both sides. Orange triangles mark likely gaps on the waveform. VoiceOver help gives their positions from the start of the selection. Trimming out a break removes its marker. Short or quiet gaps can go undetected. OneShot saves the samples it receives in order without adding silence.
 
 If the active device or audio format changes during a recording, OneShot stops and lets you review the audio it captured.
 
-If OneShot can't open a recording after you stop, click **Retry** to reopen it or Trash to discard it. OneShot keeps the full take in a private temporary folder until you save or discard it. If deletion fails, click **Retry** to remove the temporary recording.
+If OneShot can't open a recording after you stop, click **Retry** to reopen it or Trash to discard it. OneShot keeps the full take in a private temporary folder until you save or discard it. If deletion fails, click **Retry** to remove the temporary recording. OneShot checks again before quitting. If it still cannot delete the original, choose **Retry**, **Cancel** to stay in OneShot, or **Quit Anyway** to accept that the full take may remain on disk.
 
 After an unexpected exit, OneShot offers **Review** or Trash for unfinished recordings that remain on disk. Review opens the full recording, including anything you trimmed out. Check your selection again before saving.
 
@@ -78,11 +78,11 @@ When enabled, a floating preview appears after capture:
 - Drag the preview into other apps to drop the image. If the destination filename is taken, OneShot leaves the existing file alone.
 - After clicking or keyboard-focusing the preview, Esc saves and Command+Delete discards. These shortcuts do not react to keys typed in another app.
 
-If saving fails, the preview stays open and offers Retry, Save As, Copy, and Don't Save/Delete File. If the file saved but could not be opened, it remains on disk and the preview offers Retry Open or Reveal in Finder.
+If saving fails, the preview stays open and offers Retry, Save As, Copy, and Don't Save/Delete File. After a successful copy, the save and discard controls stay available. If the file saved but could not be opened, it remains on disk and the preview offers Retry Open or Reveal in Finder.
 
-If Auto-dismiss is enabled, the preview waits for the Save delay timer, then follows
-the chosen timeout behavior (save or discard). If Auto-dismiss is disabled, the preview
-stays until you act; if you do nothing, the file still saves after the delay.
+With Auto-dismiss on, the preview saves or discards the screenshot after the Save delay. If automatic copying fails, OneShot keeps the preview open before discarding the only copy. With Auto-dismiss off, the preview stays open and the file saves after the delay.
+
+Quitting with a discard timer leaves any clipboard copy intact and skips saving to disk. If OneShot has neither copied nor saved the screenshot, it asks before quitting. Cancel to keep the preview open. Each quit attempt checks the current screenshot.
 
 ## Screenshot Output
 

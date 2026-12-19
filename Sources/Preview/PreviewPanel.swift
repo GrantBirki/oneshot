@@ -6,10 +6,11 @@ final class PreviewPanel: NSPanel {
     private let imageSize: NSSize
     private var keyMonitor: EventMonitor?
 
+    nonisolated static let maximumSize = NSSize(width: 300, height: 250)
+
     private enum Layout {
         static let padding: CGFloat = 16
         static let minimumSize = NSSize(width: 160, height: 120)
-        static let maximumSize = NSSize(width: 300, height: 250)
         static let maximumScreenFraction: CGFloat = 0.4
     }
 
@@ -26,7 +27,7 @@ final class PreviewPanel: NSPanel {
         onDragChanged: @escaping (Bool) -> Void,
     ) {
         imageSize = image.size
-        let size = Layout.maximumSize
+        let size = Self.maximumSize
         content = PreviewContentView(frame: NSRect(origin: .zero, size: size))
         content.autoresizingMask = [.width, .height]
         super.init(
@@ -87,8 +88,8 @@ final class PreviewPanel: NSPanel {
             height: max(safeFrame.height - padding * 2, 1),
         )
         let screenMaximum = NSSize(
-            width: min(Layout.maximumSize.width, safeFrame.width * Layout.maximumScreenFraction),
-            height: min(Layout.maximumSize.height, safeFrame.height * Layout.maximumScreenFraction),
+            width: min(Self.maximumSize.width, safeFrame.width * Layout.maximumScreenFraction),
+            height: min(Self.maximumSize.height, safeFrame.height * Layout.maximumScreenFraction),
         )
         let targetSize = PreviewPanel.preferredSize(
             imageSize: imageSize,
@@ -142,8 +143,8 @@ final class PreviewPanel: NSPanel {
         super.close()
     }
 
-    func showRecovery(message: String, onRetry: @escaping () -> Void) {
-        content.showRecovery(message: message, onRetry: onRetry)
+    func showRecovery(message: String, retryTitle: String = "Retry", onRetry: @escaping () -> Void) {
+        content.showRecovery(message: message, retryTitle: retryTitle, onRetry: onRetry)
     }
 
     func showOpenRecovery(

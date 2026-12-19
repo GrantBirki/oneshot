@@ -35,6 +35,73 @@ final class ScrollingCaptureFinalizationTests: XCTestCase {
         XCTAssertEqual(CGImageSourceCreateImageAtIndex(source, 0, nil)?.height, 4)
     }
 
+    func testQuittingWithDiscardPolicyAndSuccessfulCopyNeverSaves() async throws {
+        let fixture = try PreviewQuitFixture { _, _ in }
+        defer { fixture.cleanUp() }
+        let manager = fixture.manager
+        XCTAssertTrue(manager.startScrollingSession(rect: fixture.rect))
+        let ready = await manager.prepareForTermination { _ in
+            XCTFail("A successful copy needs no warning")
+            return false
+        }
+        XCTAssertTrue(ready)
+        XCTAssertTrue(try fixture.files().isEmpty)
+        // Audio cleanup can still cancel quitting. Keep the original output policy on the next attempt.
+        manager.cancelTermination()
+        fixture.settings.previewAutoDismissBehavior = .saveToDisk
+        let retry = await manager.prepareForTermination { _ in false }
+        XCTAssertTrue(retry)
+        XCTAssertTrue(try fixture.files().isEmpty)
+    }
+
+    func testFailedCopyBlocksTimeoutReplacementAndUnconfirmedQuit() async throws {
+        for failure in [ClipboardError.changed, .writeFailed] {
+            let fixture = try PreviewQuitFixture { _, _ in throw failure }
+            defer { fixture.cleanUp() }
+            fixture.settings.saveDelaySeconds = 0
+            let manager = fixture.manager
+            XCTAssertTrue(manager.startScrollingSession(rect: fixture.rect))
+            let ready = await manager.prepareForTermination { reason in
+                XCTAssertEqual(reason, failure.localizedDescription)
+                return false
+            }
+            XCTAssertFalse(ready)
+            let canReplace = await manager.preparePreviewForCapture()
+            XCTAssertFalse(canReplace)
+            XCTAssertTrue(manager.hasPendingTerminationWork)
+            let confirmed = await manager.prepareForTermination { _ in true }
+            XCTAssertTrue(confirmed)
+            XCTAssertTrue(try fixture.files().isEmpty)
+        }
+    }
+
+    func testCancelledQuitDoesNotBypassSavingANewCapture() async throws {
+        let fixture = try PreviewQuitFixture { _, _ in XCTFail("Copy disabled") }
+        defer { fixture.cleanUp() }
+        fixture.settings.autoCopyToClipboard = false
+        let manager = fixture.manager
+        XCTAssertTrue(manager.startScrollingSession(rect: fixture.rect))
+        let cancelled = await manager.prepareForTermination { _ in false }
+        XCTAssertFalse(cancelled)
+        XCTAssertTrue(try fixture.files().isEmpty)
+
+        // A new selection hides the old preview. Cancelling quit must bring it back.
+        let suspended = await manager.preparePreviewForCapture()
+        XCTAssertTrue(suspended)
+        let cancelledAgain = await manager.prepareForTermination { _ in false }
+        XCTAssertFalse(cancelledAgain)
+        fixture.settings.previewAutoDismissBehavior = .saveToDisk
+        let canReplace = await manager.preparePreviewForCapture()
+        XCTAssertTrue(canReplace)
+        XCTAssertTrue(manager.startScrollingSession(rect: fixture.rect))
+        let ready = await manager.prepareForTermination { _ in
+            XCTFail("The new capture should save normally")
+            return false
+        }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(try fixture.files().count, 1)
+    }
+
     func testCancellationOverridesSizeLimitDuringFinalization() async {
         await assertFinalizationResult(verticalOffset: 2, expectedReason: .cancelled) { $0.cancel() }
     }
@@ -126,4 +193,40 @@ private func makeFinalizationFrame() -> CGImage {
         space: CGColorSpaceCreateDeviceRGB(),
         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
     )!.makeImage()!
+}
+
+@MainActor
+private struct PreviewQuitFixture {
+    let suite = UUID().uuidString
+    let rect = CGRect(x: 0, y: 0, width: 4, height: 4)
+    let directory: URL
+    let settings: SettingsStore
+    let manager: CaptureManager
+
+    init(copy: @escaping OutputCoordinator.ClipboardCopy) throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        settings = try SettingsStore(defaults: XCTUnwrap(UserDefaults(suiteName: suite)))
+        settings.autoCopyToClipboard = true
+        settings.shutterSoundEnabled = false
+        settings.previewAutoDismissBehavior = .discard
+        settings.previewReplacementBehavior = .discard
+        settings.saveLocationOption = .custom
+        XCTAssertTrue(settings.selectCustomFolder(directory.path))
+        manager = CaptureManager(
+            settings: settings,
+            scrollingCaptureSession: ScrollingCaptureSession { _ in makeFinalizationFrame() },
+            outputCoordinator: OutputCoordinator(settings: settings, clipboardCopy: copy),
+        )
+    }
+
+    func files() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    }
+
+    func cleanUp() {
+        manager.cleanup()
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
 }

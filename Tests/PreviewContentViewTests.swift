@@ -70,6 +70,36 @@ final class PreviewContentViewTests: XCTestCase {
         XCTAssertEqual(retryCount, 1)
     }
 
+    func testCopyStatusKeepsSaveAndDiscardReachableOnWideAndTallPreviews() throws {
+        for size in [NSSize(width: 300, height: 120), NSSize(width: 160, height: 250)] {
+            let view = PreviewContentView(frame: NSRect(origin: .zero, size: size))
+            var actions: [String] = []
+            view.configure(with: PreviewContentConfiguration(
+                image: NSImage(size: size), pngData: Data(), filenamePrefix: "test",
+                onSave: { actions.append("save") }, onDiscard: { actions.append("discard") }, onOpen: {},
+                onSaveAs: { actions.append("saveAs") }, onCopy: { actions.append("copy") },
+                onHoverChanged: { _ in }, onDragChanged: { _ in },
+            ))
+            view.setActionsVisibleForTesting(true)
+            view.showRecovery(message: "The screenshot could not be saved.", onRetry: { actions.append("retry") })
+            view.layoutSubtreeIfNeeded()
+            view.showStatus(message: "Copied to the clipboard.")
+            view.layoutSubtreeIfNeeded()
+
+            let buttons = view.recursiveSubviews.compactMap { $0 as? NSButton }
+            for button in buttons {
+                let frame = button.convert(button.bounds, to: view)
+                let hit = view.hitTest(NSPoint(x: frame.midX, y: frame.midY))
+                XCTAssertTrue(hit === button, button.title)
+            }
+            for title in ["Save", "Save As…", "Copy", "Don’t Save"] {
+                let button = try XCTUnwrap(buttons.first { $0.title == title })
+                button.performClick(nil)
+            }
+            XCTAssertEqual(actions, ["save", "saveAs", "copy", "discard"])
+        }
+    }
+
     func testOpenRecoveryProvidesRetryRevealAndDismissActions() throws {
         let sut = try makeSUT()
         var actions: [String] = []

@@ -248,6 +248,38 @@ final class AudioPanel: NSPanel {
     }
 }
 
+extension AudioPanel {
+    enum QuitChoice {
+        case cancel, retry, quitAnyway
+    }
+
+    static func confirmDiscardOnQuit() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Quit and discard the unsaved recording?"
+        alert.informativeText = "Cancel to return to the audio panel and save your recording."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Discard and Quit").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    static func confirmQuitAfterDeletionFailure() -> QuitChoice {
+        let alert = NSAlert()
+        alert.messageText = "OneShot couldn't delete the full recording."
+        alert.informativeText = "If you quit now, the original may remain in a private temporary folder, " +
+            "including any audio you trimmed out."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Retry")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: return .retry
+        case .alertThirdButtonReturn: return .quitAnyway
+        default: return .cancel
+        }
+    }
+}
+
 private extension AudioPanel {
     func configureButtons() {
         func add(_ action: AudioPanelAction, _ label: String, _ symbol: String, _ center: CGFloat) {

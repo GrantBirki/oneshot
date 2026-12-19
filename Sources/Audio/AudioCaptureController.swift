@@ -2,19 +2,6 @@ import AppKit
 import UniformTypeIdentifiers
 
 @MainActor
-protocol AudioRecording: AnyObject {
-    var gapFrames: [Int64] { get }
-    var onInterruption: ((String) -> Void)? { get set }
-    var onProgress: ((TimeInterval, Float) -> Void)? { get set }
-    func start(at url: URL, source: AudioSource, microphoneUID: String?) throws
-    func pause() throws
-    func resume() throws
-    func stop() throws
-}
-
-extension AudioRecorder: AudioRecording {}
-
-@MainActor
 final class AudioCaptureController {
     typealias MakePlayback = @MainActor (AudioClip, Range<Int64>, @escaping @MainActor (Int64) -> Void) throws
         -> any AudioPlaying
@@ -145,13 +132,17 @@ final class AudioCaptureController {
         guard state.phase == .recording || state.phase == .paused else { return }
         state.phase = .busy
         panel?.update(state)
+        stopRecorder(message: message)
+        await loadRecording()
+    }
+
+    private func stopRecorder(message: String? = nil) {
         recordingWarning = message
         do {
             try recorder.stop()
         } catch {
             recordingWarning = message ?? error.localizedDescription
         }
-        await loadRecording()
     }
 
     private func loadRecording() async {
@@ -309,7 +300,7 @@ extension AudioCaptureController {
         recording != nil && state.phase != .cleanupFailed
     }
 
-    func confirmTermination(confirmDiscard: @MainActor () -> Bool = AudioCaptureController.confirmDiscard) -> Bool {
+    func confirmTermination(confirmDiscard: @MainActor () -> Bool = AudioPanel.confirmDiscardOnQuit) -> Bool {
         if state.phase == .starting {
             cleanup()
         }
@@ -319,16 +310,6 @@ extension AudioCaptureController {
         }
         isTerminating = true
         return true
-    }
-
-    private static func confirmDiscard() -> Bool {
-        let alert = NSAlert()
-        alert.messageText = "Quit and discard the unsaved recording?"
-        alert.informativeText = "Cancel to return to the audio panel and save your recording."
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Discard and Quit").hasDestructiveAction = true
-        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func pauseForTermination() async {
@@ -345,18 +326,40 @@ extension AudioCaptureController {
         isTerminating = false
     }
 
+    /// Call only after pending screenshots can no longer cancel the quit.
+    func finishTermination(
+        onDeletionFailure: @MainActor () -> AudioPanel.QuitChoice = AudioPanel.confirmQuitAfterDeletionFailure,
+    ) -> Bool {
+        guard isTerminating else { return false }
+        while true {
+            cleanup()
+            guard recording != nil else { return true }
+            switch onDeletionFailure() {
+            case .retry: continue
+            case .quitAnyway: return true
+            case .cancel:
+                cancelTermination()
+                show()
+                return false
+            }
+        }
+    }
+
     func cleanup() {
         pendingStart = nil
         if state.phase == .recording || state.phase == .paused {
-            try? recorder.stop()
+            stopRecorder()
+            state.phase = .interrupted
+            state.message = "Recording stopped. Review the full take or discard it."
+        } else if state.isReviewing {
+            stopPlayback()
         }
-        stopPlayback()
-        clip = nil
-        recordingWarning = nil
         do {
             try recording?.remove()
         } catch {
             AppLog.capture.error("Couldn't remove the temporary recording")
+            // A cancelled quit must preserve the review state and trim.
+            guard !isTerminating else { return }
             state = AudioPanelState(
                 phase: .cleanupFailed, source: settings.audioSource,
                 message: "The full recording is still on disk. Retry to delete it before quitting.",
@@ -364,6 +367,8 @@ extension AudioCaptureController {
             panel?.update(state)
             return
         }
+        clip = nil
+        recordingWarning = nil
         recording = nil
         panel?.close()
         panel = nil

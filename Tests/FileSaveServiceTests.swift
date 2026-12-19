@@ -88,6 +88,19 @@ final class FileSaveServiceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), replacement)
     }
 
+    func testSaveAsPreservesSameLengthEditMadeDuringExport() throws {
+        let destination = tempDirectory.appendingPathComponent("clip.wav")
+        try Data("before".utf8).write(to: destination)
+        let edited = Data("edited".utf8)
+        assertSaveAsConflict(at: destination) {
+            let handle = try FileHandle(forWritingTo: destination)
+            try handle.write(contentsOf: edited)
+            try handle.close()
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), edited)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path), ["clip.wav"])
+    }
+
     func testSaveAsPreservesOriginalWhenParentMovesDuringExport() throws {
         let directory = tempDirectory.appendingPathComponent("folder")
         let moved = tempDirectory.appendingPathComponent("moved")
