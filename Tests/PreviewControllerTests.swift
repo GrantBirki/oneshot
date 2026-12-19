@@ -64,6 +64,19 @@ final class PreviewControllerTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedAutomaticCopyKeepsPreviewEvenAtZeroTimeout() async throws {
+        let controller = PreviewController()
+        defer { controller.hide() }
+        let unexpected = expectation(description: "No automatic discard")
+        unexpected.isInverted = true
+        let request = try makeRequest(timeout: 0, onAutoDismiss: { unexpected.fulfill() })
+        let shown = await controller.show(request, copyFailure: .changed)
+        XCTAssertTrue(shown)
+        await fulfillment(of: [unexpected], timeout: 0.05)
+        XCTAssertTrue(controller.hasActivePreview)
+    }
+
+    @MainActor
     func testAutoDismissFiresWhenTimeoutIsZero() async throws {
         let didDismiss = expectation(description: "Auto-dismiss fires")
         let controller = PreviewController()

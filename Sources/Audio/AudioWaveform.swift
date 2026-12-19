@@ -49,9 +49,9 @@ final class AudioWaveform: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Audio waveform")
-        setAccessibilityHelp("Drag to scrub or drag either end to trim. Hold still to zoom in.")
         for handle in [start, end] {
             addSubview(handle)
         }
@@ -60,6 +60,16 @@ final class AudioWaveform: NSView {
 
     required init?(coder _: NSCoder) {
         nil
+    }
+
+    override func accessibilityHelp() -> String? {
+        let help = "Drag to scrub or drag either end to trim. Hold still to zoom in."
+        let times = state.selectedGapFrames.map { frame in
+            String(format: "%.3f", Double(frame - state.selection.lowerBound) / state.sampleRate)
+        }
+        guard !times.isEmpty else { return help }
+        let label = times.count == 1 ? "Possible gap" : "Possible gaps"
+        return "\(help) \(label) at \(times.joined(separator: ", ")) seconds from the start of the selection."
     }
 
     override var mouseDownCanMoveWindow: Bool {
@@ -220,6 +230,7 @@ final class AudioWaveform: NSView {
         if activeHandle == nil {
             drawPlayhead()
         }
+        drawGapMarkers()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -262,6 +273,24 @@ final class AudioWaveform: NSView {
 }
 
 private extension AudioWaveform {
+    func drawGapMarkers() {
+        guard !state.selectedGapFrames.isEmpty else { return }
+        let markers = NSBezierPath()
+        for frame in state.selectedGapFrames {
+            let center = position(of: frame)
+            guard center >= track.minX, center <= track.maxX else { continue }
+            markers.move(to: NSPoint(x: center, y: track.maxY - 7))
+            markers.line(to: NSPoint(x: center - 4, y: track.maxY))
+            markers.line(to: NSPoint(x: center + 4, y: track.maxY))
+            markers.close()
+        }
+        NSColor.windowBackgroundColor.setStroke()
+        markers.lineWidth = 2
+        markers.stroke()
+        NSColor.systemOrange.setFill()
+        markers.fill()
+    }
+
     func makeBars() -> NSBezierPath {
         let path = NSBezierPath()
         let review = state.isReviewing

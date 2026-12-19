@@ -71,6 +71,38 @@ final class OutputFileSafetyTests: XCTestCase {
     }
 
     @MainActor
+    func testDiscardPreservesSameLengthEditToEarlySave() async throws {
+        let (coordinator, id) = await beginCapture()
+        let saved = try await coordinator.finalize(id: id)
+        let edited = Data(repeating: 1, count: pngData.count)
+        let handle = try FileHandle(forWritingTo: saved.url)
+        try handle.write(contentsOf: edited)
+        try handle.close()
+        let current = await coordinator.isSaved(id: id)
+        XCTAssertFalse(current)
+
+        try await discardAndCheckCompletion(coordinator, id: id)
+
+        XCTAssertEqual(try Data(contentsOf: saved.url), edited)
+    }
+
+    @MainActor
+    func testSaveAndFinishPreservesTruncatedFileAndSavesFreshCopy() async throws {
+        let (coordinator, id) = await beginCapture()
+        let saved = try await coordinator.finalize(id: id)
+        let handle = try FileHandle(forWritingTo: saved.url)
+        try handle.truncate(atOffset: 0)
+        try handle.close()
+
+        let result = try await coordinator.saveAndFinish(id: id)
+
+        XCTAssertNotEqual(result.url, saved.url)
+        XCTAssertFalse(result.wasAlreadySaved)
+        XCTAssertEqual(try Data(contentsOf: result.url), pngData)
+        XCTAssertTrue(try Data(contentsOf: saved.url).isEmpty)
+    }
+
+    @MainActor
     func testDiscardSucceedsWhenEarlySaveIsGone() async throws {
         let (coordinator, saved) = try await moveEarlySave()
 
@@ -166,7 +198,7 @@ final class OutputFileSafetyTests: XCTestCase {
         let directory = try XCTUnwrap(settings.saveDirectory).openForWriting()
         let url = folder.appendingPathComponent("screenshot.png")
         try pngData.write(to: url)
-        let file = try FileHandle(forReadingFrom: url)
+        let file = try PinnedFile(FileHandle(forReadingFrom: url))
         try replaceFolder()
         try replacement.write(to: url)
 
@@ -193,7 +225,7 @@ final class OutputFileSafetyTests: XCTestCase {
     @MainActor
     private func beginCapture() async -> (OutputCoordinator, UUID) {
         let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in })
-        let id = await coordinator.begin(pngData: pngData, scheduleSave: false)
+        let id = await coordinator.begin(pngData: pngData, scheduleSave: false).id
         return (coordinator, id)
     }
 

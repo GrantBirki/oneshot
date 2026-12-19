@@ -66,9 +66,6 @@ final class PreviewContentView: NSView {
     )
     private let recoveryGlassView = NSGlassEffectView()
     private let recoveryLabel = NSTextField(wrappingLabelWithString: "")
-    private let recoveryActions = NSStackView()
-    private let recoveryPrimaryActions = NSStackView()
-    private let recoverySecondaryActions = NSStackView()
     private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
     private let saveAsButton = NSButton(title: "Save As…", target: nil, action: nil)
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
@@ -131,37 +128,25 @@ final class PreviewContentView: NSView {
         actionOverlayView.addSubview(closeGlassView)
         actionOverlayView.addSubview(trashGlassView)
         addSubview(actionContainerView, positioned: .above, relativeTo: backgroundView)
+        closeButton.toolTip = "Save the screenshot to disk"
+        trashButton.toolTip = "Do not save the screenshot, or delete its saved file. Clipboard copies are kept."
+        configureRecovery()
+    }
 
-        recoveryLabel.maximumNumberOfLines = 3
+    private func configureRecovery() {
+        let recovery = NSView()
+        recoveryLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        recoveryLabel.maximumNumberOfLines = 4
         recoveryLabel.lineBreakMode = .byWordWrapping
-        recoveryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        recoveryLabel.alignment = .center
+        recovery.addSubview(recoveryLabel)
         for button in [retryButton, saveAsButton, copyButton, recoveryDiscardButton] {
             button.controlSize = .small
+            recovery.addSubview(button)
         }
-        for row in [recoveryPrimaryActions, recoverySecondaryActions] {
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            row.distribution = .fillEqually
-            row.spacing = 6
-        }
-        recoveryPrimaryActions.addArrangedSubview(retryButton)
-        recoveryPrimaryActions.addArrangedSubview(saveAsButton)
-        recoverySecondaryActions.addArrangedSubview(copyButton)
-        recoverySecondaryActions.addArrangedSubview(recoveryDiscardButton)
-        recoveryActions.orientation = .vertical
-        recoveryActions.alignment = .width
-        recoveryActions.spacing = 4
-        recoveryActions.addArrangedSubview(recoveryPrimaryActions)
-        recoveryActions.addArrangedSubview(recoverySecondaryActions)
-        let recoveryStack = NSStackView(views: [recoveryLabel, recoveryActions])
-        recoveryStack.orientation = .vertical
-        recoveryStack.alignment = .leading
-        recoveryStack.spacing = 8
-        recoveryStack.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
-        recoveryStack.autoresizingMask = [.width, .height]
         recoveryGlassView.style = .regular
         recoveryGlassView.cornerRadius = 10
-        recoveryGlassView.contentView = recoveryStack
+        recoveryGlassView.contentView = recovery
         recoveryGlassView.isHidden = true
         addSubview(recoveryGlassView, positioned: .above, relativeTo: actionContainerView)
 
@@ -173,8 +158,6 @@ final class PreviewContentView: NSView {
         copyButton.action = #selector(handleRecoveryTertiary)
         recoveryDiscardButton.target = self
         recoveryDiscardButton.action = #selector(handleTrash)
-        closeButton.toolTip = "Save the screenshot to disk"
-        trashButton.toolTip = "Do not save the screenshot, or delete its saved file. Clipboard copies are kept."
         recoveryDiscardButton.toolTip = "Clipboard copies are kept."
     }
 
@@ -270,14 +253,39 @@ final class PreviewContentView: NSView {
         )
         closeButton.frame = closeGlassView.bounds
         trashButton.frame = trashGlassView.bounds
-        let recoveryHeight = min(max(bounds.height * 0.8, 108), 190)
+        if !recoveryGlassView.isHidden {
+            layoutRecovery(below: buttonOriginY)
+        }
+    }
+
+    private func layoutRecovery(below top: CGFloat) {
+        // Tall scrolling previews have room for full-width buttons. Wide previews need two rows.
+        let buttons = [retryButton, saveAsButton, copyButton, recoveryDiscardButton].filter { !$0.isHidden }
+        let columns = bounds.width < 240 && bounds.height >= 175 ? 1 : 2
+        let rows = (buttons.count + columns - 1) / columns
+        let padding: CGFloat = 4
+        let rowHeight: CGFloat = 24
+        let actionsHeight = CGFloat(rows) * rowHeight
+        let width = max(bounds.width - 4 * padding, 1)
+        let labelSize = recoveryLabel.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude))
+        let height = min(top - 2 * padding, actionsHeight + ceil(labelSize.height) + 2 * padding)
         recoveryGlassView.frame = NSRect(
-            x: 6,
-            y: 6,
-            width: max(bounds.width - 12, 1),
-            height: min(recoveryHeight, max(bounds.height - 12, 1)),
+            x: padding, y: padding, width: width + 2 * padding, height: max(height, 1),
         )
         recoveryGlassView.contentView?.frame = recoveryGlassView.bounds
+        recoveryLabel.frame = NSRect(
+            x: padding, y: actionsHeight + padding, width: width, height: max(height - actionsHeight - 2 * padding, 1),
+        )
+        for (index, button) in buttons.enumerated() {
+            let row = index / columns
+            let paired = columns == 2 && buttons.count > row * columns + 1
+            let buttonWidth = paired ? (width - padding) / 2 : width
+            button.frame = NSRect(
+                x: padding + CGFloat(index % columns) * (buttonWidth + padding),
+                y: padding + CGFloat(rows - row - 1) * rowHeight,
+                width: buttonWidth, height: rowHeight - padding,
+            )
+        }
     }
 }
 
@@ -374,20 +382,16 @@ extension PreviewContentView {
         onRecoveryTertiary?()
     }
 
-    func showRecovery(message: String, onRetry: @escaping () -> Void) {
+    func showRecovery(message: String, retryTitle: String = "Retry", onRetry: @escaping () -> Void) {
         self.onRetry = onRetry
         onRecoverySecondary = onSaveAs
         onRecoveryTertiary = onCopy
-        retryButton.title = "Retry"
+        retryButton.title = retryTitle
         saveAsButton.title = "Save As…"
         copyButton.title = "Copy"
         recoveryDiscardButton.isHidden = false
         recoveryDiscardButton.title = isOutputSaved ? "Delete File" : "Don’t Save"
-        recoveryActions.isHidden = false
-        recoveryLabel.stringValue = message
-        recoveryGlassView.isHidden = false
-        recoveryGlassView.setAccessibilityLabel("Screenshot recovery")
-        recoveryGlassView.setAccessibilityHelp(message)
+        showMessage(message, label: "Screenshot recovery")
     }
 
     func showOpenRecovery(
@@ -403,29 +407,27 @@ extension PreviewContentView {
         saveAsButton.title = "Reveal in Finder"
         copyButton.title = "Dismiss"
         recoveryDiscardButton.isHidden = true
-        recoveryActions.isHidden = false
-        recoveryLabel.stringValue = message
-        recoveryGlassView.isHidden = false
-        recoveryGlassView.setAccessibilityLabel("Screenshot open recovery")
-        recoveryGlassView.setAccessibilityHelp(message)
+        showMessage(message, label: "Screenshot open recovery")
     }
 
     func showStatus(message: String) {
-        onRetry = nil
-        onRecoverySecondary = nil
-        onRecoveryTertiary = nil
-        recoveryActions.isHidden = true
-        recoveryLabel.stringValue = message
-        recoveryGlassView.isHidden = false
+        showRecovery(message: message, retryTitle: "Save") { [weak self] in self?.onSave?() }
         recoveryGlassView.setAccessibilityLabel("Screenshot status")
+    }
+
+    private func showMessage(_ message: String, label: String) {
+        recoveryLabel.stringValue = message
+        recoveryLabel.toolTip = message
+        recoveryGlassView.isHidden = false
+        recoveryGlassView.setAccessibilityLabel(label)
         recoveryGlassView.setAccessibilityHelp(message)
+        needsLayout = true
     }
 
     func clearRecovery() {
         onRetry = nil
         onRecoverySecondary = nil
         onRecoveryTertiary = nil
-        recoveryActions.isHidden = false
         recoveryDiscardButton.isHidden = false
         recoveryGlassView.isHidden = true
         recoveryLabel.stringValue = ""

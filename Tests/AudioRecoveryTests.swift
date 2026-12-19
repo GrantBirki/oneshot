@@ -74,6 +74,10 @@ final class AudioRecoveryTests: XCTestCase {
         await controller.perform(.save)
         XCTAssertEqual(controller.state.phase, .cleanupFailed)
         XCTAssertFalse(controller.hasUnsavedRecording)
+        XCTAssertTrue(controller.confirmTermination { false })
+        XCTAssertFalse(controller.finishTermination { .cancel })
+        XCTAssertEqual(controller.state.phase, .cleanupFailed)
+        XCTAssertEqual(try AVAudioFile(forReading: url).length, 1024)
         try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         await controller.perform(.retry)
         XCTAssertEqual(controller.state.phase, .ready)
@@ -81,6 +85,62 @@ final class AudioRecoveryTests: XCTestCase {
         let saved = try files.contentsOfDirectory(at: output, includingPropertiesForKeys: nil)
         XCTAssertEqual(saved.count, 1)
         XCTAssertEqual(try AVAudioFile(forReading: XCTUnwrap(saved.first)).length, 200)
+    }
+
+    func testQuitDeletionFailurePreservesReviewAndRetriesBeforeExit() async throws {
+        let controller = AudioCaptureController(settings: settings, recorder: recorder)
+        await controller.perform(.record)
+        await controller.perform(.stop)
+        await controller.perform(.trim(100 ..< 300))
+        let url = try XCTUnwrap(recorder.url)
+        let folder = url.deletingLastPathComponent()
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+
+        XCTAssertTrue(controller.confirmTermination { true })
+        await controller.pauseForTermination()
+        XCTAssertFalse(controller.finishTermination { .cancel })
+        XCTAssertEqual(controller.state.phase, .review)
+        XCTAssertEqual(controller.state.selection, 100 ..< 300)
+        XCTAssertTrue(controller.hasUnsavedRecording)
+
+        XCTAssertTrue(controller.confirmTermination { true })
+        var failures = 0
+        XCTAssertTrue(controller.finishTermination {
+            failures += 1
+            guard failures == 1 else { return .cancel }
+            XCTAssertEqual(chmod(folder.path, 0o700), 0)
+            return .retry
+        })
+        XCTAssertEqual(failures, 1)
+        XCTAssertFalse(files.fileExists(atPath: url.path))
+        XCTAssertFalse(controller.hasUnsavedRecording)
+    }
+
+    func testQuitDeletionFailureStopsCaptureAndRequiresConsentToLeaveFullTake() async throws {
+        let controller = AudioCaptureController(settings: settings, recorder: recorder)
+        await controller.perform(.record)
+        let url = try XCTUnwrap(recorder.url)
+        let folder = url.deletingLastPathComponent()
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer {
+            try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            controller.cleanup()
+        }
+        XCTAssertTrue(controller.confirmTermination { true })
+        XCTAssertFalse(controller.finishTermination { .cancel })
+        XCTAssertEqual(recorder.events, [.record, .stop])
+        XCTAssertEqual(controller.state.phase, .interrupted)
+        await controller.perform(.retry)
+        XCTAssertEqual(controller.state.selection, 0 ..< 1024)
+        XCTAssertTrue(controller.confirmTermination { true })
+        var asked = false
+        XCTAssertTrue(controller.finishTermination {
+            asked = true
+            return .quitAnyway
+        })
+        XCTAssertTrue(asked)
+        XCTAssertEqual(try AVAudioFile(forReading: url).length, 1024)
     }
 
     func testRecoverySkipsActiveTakeAndReviewsUnfinishedTakeOnlyOnce() async throws {

@@ -87,7 +87,7 @@ final class PreviewController {
     }
 
     @discardableResult
-    func show(_ request: PreviewRequest) async -> Bool {
+    func show(_ request: PreviewRequest, copyFailure: ClipboardError? = nil) async -> Bool {
         guard await resolveForReplacement() else { return false }
         cancelDismissTasks()
         autoDismissGate.reset()
@@ -104,7 +104,7 @@ final class PreviewController {
                 self?.perform(
                     request.onCopy,
                     dismissOnSuccess: false,
-                    successMessage: "Copied to the clipboard. The clipboard copy will remain after the preview closes.",
+                    successMessage: "Copied to the clipboard.",
                 )
             },
             onHoverChanged: { [weak self] hovered in
@@ -123,7 +123,9 @@ final class PreviewController {
             panel.setBusy(true)
         }
 
-        if let timeout = request.timeout, timeout >= 0 {
+        if let copyFailure {
+            showRecovery(for: copyFailure, retryTitle: "Save")
+        } else if let timeout = request.timeout, timeout >= 0 {
             autoDismissTimeout = timeout
             scheduleAutoDismiss(after: timeout)
         }
@@ -210,13 +212,14 @@ final class PreviewController {
 
     func showRecovery(
         for error: Error,
+        retryTitle: String = "Retry",
         retryAction: PreviewRequest.Action? = nil,
         dismissOnSuccess: Bool = true,
         successMessage: String? = nil,
     ) {
         guard let action = retryAction ?? request?.onSave else { return }
         cancelDismissTasks()
-        panel?.showRecovery(message: userMessage(for: error)) { [weak self] in
+        panel?.showRecovery(message: userMessage(for: error), retryTitle: retryTitle) { [weak self] in
             self?.perform(
                 action,
                 dismissOnSuccess: dismissOnSuccess,

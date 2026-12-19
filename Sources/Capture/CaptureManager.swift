@@ -64,33 +64,48 @@ final class CaptureManager {
     private var sessionTracker = CaptureSessionTracker()
     private var preparationTask: Task<Void, Never>?
     private var captureTask: Task<Void, Never>?
-    private var activeOutputID: UUID?
+    private var activeOutput: ScreenshotOutput?
     private var clipboardChangeCount = 0
     private var displayRevision = 0
 
     var onScrollingCaptureStateChange: ((Bool) -> Void)?
 
     var hasPendingTerminationWork: Bool {
-        activeOutputID != nil || captureTask != nil || scrollingCaptureSession.isActive
+        activeOutput != nil || captureTask != nil || scrollingCaptureSession.isActive
     }
 
-    init(settings: SettingsStore, scrollingCaptureSession: ScrollingCaptureSession = ScrollingCaptureSession()) {
+    init(
+        settings: SettingsStore,
+        scrollingCaptureSession: ScrollingCaptureSession = ScrollingCaptureSession(),
+        outputCoordinator: OutputCoordinator? = nil,
+    ) {
         self.scrollingCaptureSession = scrollingCaptureSession
         self.settings = settings
         previewController = PreviewController()
-        outputCoordinator = OutputCoordinator(settings: settings)
+        self.outputCoordinator = outputCoordinator ?? OutputCoordinator(settings: settings)
         NotificationCenter.default.addObserver(
             self, selector: #selector(displaysChanged),
             name: NSApplication.didChangeScreenParametersNotification, object: nil,
         )
-        outputCoordinator.setScheduledSaveFailureHandler { [weak self] id, error in
-            guard let self, activeOutputID == id else { return }
+        self.outputCoordinator.setScheduledSaveFailureHandler { [weak self] id, error in
+            guard let self, activeOutput?.id == id else { return }
             previewController.showRecovery(for: error)
         }
-        outputCoordinator.setSaveHandler { [weak self] id, _ in
-            guard let self, activeOutputID == id else { return }
+        self.outputCoordinator.setSaveHandler { [weak self] id, _ in
+            guard let self, activeOutput?.id == id else { return }
             previewController.setSavedState(true)
         }
+    }
+
+    func preparePreviewForCapture() async -> Bool {
+        if let output = activeOutput, let error = output.copyFailure,
+           output.replacement == .discard || output.timeoutBehavior == .discard,
+           await !outputCoordinator.isSaved(id: output.id)
+        {
+            previewController.showRecovery(for: error, retryTitle: "Save")
+            return false
+        }
+        return await previewController.prepareForCapture()
     }
 
     func captureSelection() {
@@ -135,7 +150,16 @@ final class CaptureManager {
         return true
     }
 
-    func prepareForTermination() async -> Bool {
+    func cancelTermination() {
+        previewController.cancelTermination()
+        if sessionTracker.state == .idle {
+            previewController.restoreAfterCapture()
+        }
+    }
+
+    func prepareForTermination(
+        confirmQuit: @MainActor (String) -> Bool = CaptureManager.confirmUnsavedQuit,
+    ) async -> Bool {
         previewController.beginTermination()
         preparationTask?.cancel()
         preparationTask = nil
@@ -150,45 +174,64 @@ final class CaptureManager {
         case .scrolling:
             // The session callback starts captureTask, which must finish before the pending save.
             guard await scrollingCaptureSession.stopAndWait(timeout: .seconds(5)) else {
-                previewController.cancelTermination()
-                presentCaptureFailure("OneShot is finishing the scrolling screenshot. Try quitting again shortly.")
-                return false
+                return quitWithPendingWork("OneShot is still finishing the scrolling screenshot.", confirmQuit)
             }
         case .idle, .processing:
             break
         }
 
-        if let captureTask {
-            let completed = await waitForTask(captureTask, timeout: .seconds(5))
-            if !completed {
-                previewController.cancelTermination()
-                UserErrorPresenter.showCaptureFailure(
-                    "OneShot is still processing a screenshot. Quit again after it finishes so the capture is not lost.",
-                )
-                return false
+        if let captureTask, await !waitForTask(captureTask, timeout: .seconds(5)) {
+            return quitWithPendingWork("OneShot is still processing a screenshot.", confirmQuit)
+        }
+        if await !previewController.waitForCurrentAction(timeout: .seconds(5)) {
+            return quitWithPendingWork("OneShot is still finishing a screenshot action.", confirmQuit)
+        }
+
+        guard let output = activeOutput else { return true }
+        return await resolveOnQuit(output, confirmQuit: confirmQuit)
+    }
+
+    private func resolveOnQuit(_ output: ScreenshotOutput, confirmQuit: @MainActor (String) -> Bool) async -> Bool {
+        if output.timeoutBehavior == .discard {
+            // Keep the preview until quit commits, in case audio cleanup cancels it.
+            if output.copyStatus == .copied {
+                return true
             }
+            if await outputCoordinator.isSaved(id: output.id) {
+                return true
+            }
+            let message = "The screenshot was not copied. Your preview is set to discard without saving."
+            let reason = output.copyFailure?.localizedDescription ?? message
+            previewController.showRecovery(for: CaptureError.captureFailed(reason), retryTitle: "Save")
+            return quitWithPendingWork(reason, confirmQuit)
         }
-
-        if await !(previewController.waitForCurrentAction(timeout: .seconds(5))) {
-            previewController.cancelTermination()
-            UserErrorPresenter.showCaptureFailure(
-                "OneShot is still finishing a screenshot action. Quit again after it completes so the capture is not lost.",
-            )
-            return false
-        }
-
-        guard let activeOutputID else { return true }
         do {
-            _ = try await outputCoordinator.saveAndFinish(id: activeOutputID)
-            self.activeOutputID = nil
+            try await saveAndComplete(id: output.id)
             previewController.hide()
             return true
         } catch {
-            previewController.cancelTermination()
             previewController.restoreAfterCapture()
             previewController.showRecovery(for: error)
-            return false
+            return quitWithPendingWork(error.localizedDescription, confirmQuit)
         }
+    }
+
+    private func quitWithPendingWork(_ reason: String, _ confirm: @MainActor (String) -> Bool) -> Bool {
+        if confirm(reason) {
+            return true
+        }
+        cancelTermination()
+        return false
+    }
+
+    private static func confirmUnsavedQuit(_ reason: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Quit without saving this screenshot?"
+        alert.informativeText = reason + " Cancel to keep it open. Quitting may discard the only copy."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     func cleanup() {
@@ -248,7 +291,7 @@ private extension CaptureManager {
         clipboardChangeCount = NSPasteboard.general.changeCount
         preparationTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            let canProceed = await previewController.prepareForCapture()
+            let canProceed = await preparePreviewForCapture()
             preparationTask = nil
             guard canProceed, !Task.isCancelled else { return }
             operation()
@@ -427,9 +470,10 @@ private extension CaptureManager {
             let widthScale = displaySize.width > 0 ? CGFloat(image.width) / displaySize.width : 1
             let heightScale = displaySize.height > 0 ? CGFloat(image.height) / displaySize.height : 1
             let scale = max(widthScale, heightScale, 1)
-            let pngData = try await PNGDataEncoder.encodeAsync(cgImage: image, scale: scale)
+            let captured = try await CapturedImage(
+                cgImage: image, displaySize: displaySize, scale: scale, preparePreview: settings.previewEnabled,
+            )
             guard !Task.isCancelled, await previewController.resolveForReplacement() else { return }
-            let captured = CapturedImage(cgImage: image, displaySize: displaySize, pngData: pngData)
             ScreenshotSoundPlayer.play(
                 sound: settings.shutterSound,
                 volume: settings.shutterSoundVolume,
@@ -448,44 +492,30 @@ private extension CaptureManager {
 
     func handleCaptureWithPreview(_ captured: CapturedImage, anchorRect: CGRect?) async {
         let previewTimeout = settings.previewTimeout
-        let saveID = await outputCoordinator.begin(
+        let output = await outputCoordinator.begin(
             pngData: captured.pngData,
             scheduleSave: PreviewSaveScheduler.shouldScheduleSave(previewTimeout: previewTimeout),
             clipboardChangeCount: clipboardChangeCount,
         )
-        activeOutputID = saveID
-        let request = makePreviewRequest(
-            captured: captured,
-            saveID: saveID,
-            timeout: previewTimeout,
-            replacementBehavior: settings.previewReplacementBehavior,
-            autoDismissBehavior: previewTimeout == nil ? nil : settings.previewAutoDismissBehavior,
-            anchorRect: anchorRect,
-        )
-        if await previewController.show(request) {
-            await previewController.setSavedState(outputCoordinator.isSaved(id: saveID))
+        activeOutput = output
+        let request = makePreviewRequest(captured: captured, output: output, anchorRect: anchorRect)
+        let failure = output.timeoutBehavior == .discard ? output.copyFailure : nil
+        if await previewController.show(request, copyFailure: failure) {
+            await previewController.setSavedState(outputCoordinator.isSaved(id: output.id))
         }
     }
 
     func handleCaptureWithoutPreview(_ captured: CapturedImage, anchorRect: CGRect?) async {
         switch settings.previewDisabledOutputBehavior {
         case .saveToDisk:
-            let saveID = await outputCoordinator.begin(
+            let output = await outputCoordinator.begin(
                 pngData: captured.pngData, scheduleSave: false, clipboardChangeCount: clipboardChangeCount,
             )
-            activeOutputID = saveID
+            activeOutput = output
             do {
-                _ = try await outputCoordinator.saveAndFinish(id: saveID)
-                activeOutputID = nil
+                try await saveAndComplete(id: output.id)
             } catch {
-                let request = makePreviewRequest(
-                    captured: captured,
-                    saveID: saveID,
-                    timeout: nil,
-                    replacementBehavior: .saveImmediately,
-                    autoDismissBehavior: nil,
-                    anchorRect: anchorRect,
-                )
+                let request = makePreviewRequest(captured: captured, output: output, anchorRect: anchorRect)
                 _ = await previewController.show(request)
                 previewController.showRecovery(for: error)
             }
@@ -503,39 +533,22 @@ private extension CaptureManager {
         }
     }
 
-    func makePreviewRequest(
-        captured: CapturedImage,
-        saveID: UUID,
-        timeout: TimeInterval?,
-        replacementBehavior: PreviewReplacementBehavior,
-        autoDismissBehavior: PreviewAutoDismissBehavior?,
-        anchorRect: CGRect?,
-    ) -> PreviewRequest {
-        let autoDismissAction: PreviewRequest.Action? = if let autoDismissBehavior {
-            { @MainActor [weak self] in
-                guard let self else { return }
-                switch autoDismissBehavior {
-                case .saveToDisk:
-                    try await saveAndComplete(id: saveID)
-                case .discard:
-                    try await discardAndComplete(id: saveID)
-                }
-            }
-        } else {
-            nil
+    func makePreviewRequest(captured: CapturedImage, output: ScreenshotOutput, anchorRect: CGRect?) -> PreviewRequest {
+        let saveID = output.id
+        let save: PreviewRequest.Action = { [weak self] in try await self?.saveAndComplete(id: saveID) }
+        let discard: PreviewRequest.Action = { [weak self] in try await self?.discardAndComplete(id: saveID) }
+        let autoDismissAction: PreviewRequest.Action? = switch output.timeoutBehavior {
+        case .saveToDisk: save
+        case .discard: discard
+        case nil: nil
         }
-
         return PreviewRequest(
             image: captured.previewImage,
             pngData: captured.pngData,
             filenamePrefix: settings.filenamePrefix,
-            timeout: timeout,
-            onSave: { [weak self] in
-                try await self?.saveAndComplete(id: saveID)
-            },
-            onDiscard: { [weak self] in
-                try await self?.discardAndComplete(id: saveID)
-            },
+            timeout: output.timeout,
+            onSave: save,
+            onDiscard: discard,
             onOpen: { [weak self] in
                 guard let self else { return }
                 let result = try await outputCoordinator.finalize(id: saveID)
@@ -554,7 +567,11 @@ private extension CaptureManager {
                 clearActiveOutput(id: saveID)
             },
             onCopy: { [weak self] in
-                try await self?.outputCoordinator.copy(id: saveID)
+                guard let self else { return }
+                try await outputCoordinator.copy(id: saveID)
+                if activeOutput?.id == saveID {
+                    activeOutput?.copyStatus = .copied
+                }
             },
             onReveal: { [weak self] in
                 guard let self else { return }
@@ -566,7 +583,7 @@ private extension CaptureManager {
                 await outputCoordinator.finish(id: saveID)
                 clearActiveOutput(id: saveID)
             },
-            replacementBehavior: replacementBehavior,
+            replacementBehavior: output.replacement,
             onAutoDismiss: autoDismissAction,
             anchorRect: anchorRect,
         )
@@ -583,8 +600,8 @@ private extension CaptureManager {
     }
 
     func clearActiveOutput(id: UUID) {
-        if activeOutputID == id {
-            activeOutputID = nil
+        if activeOutput?.id == id {
+            activeOutput = nil
         }
     }
 
