@@ -39,7 +39,7 @@ final class OutputCoordinatorTests: XCTestCase {
         )
         let pngData = makeTestPNGData()
 
-        let id = await coordinator.begin(pngData: pngData, scheduleSave: false)
+        let id = await coordinator.begin(pngData: pngData, scheduleSave: false).id
         let result = try await coordinator.finalize(id: id)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: result.url.path))
@@ -62,7 +62,7 @@ final class OutputCoordinatorTests: XCTestCase {
             clipboardCopy: { _, count in clipboardWrites.append(count) },
         )
 
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false, clipboardChangeCount: 42)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false, clipboardChangeCount: 42).id
         let result = try await coordinator.finalize(id: id)
         try await coordinator.discard(id: id)
 
@@ -79,7 +79,7 @@ final class OutputCoordinatorTests: XCTestCase {
             deleteCounter.increment()
             throw CocoaError(.fileNoSuchFile)
         }
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
         _ = try await coordinator.finalize(id: id)
 
         try await coordinator.discard(id: id)
@@ -98,7 +98,7 @@ final class OutputCoordinatorTests: XCTestCase {
                 userInfo: [NSUnderlyingErrorKey: POSIXError(.ENOENT)],
             )
         }
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
         _ = try await coordinator.finalize(id: id)
 
         try await coordinator.discard(id: id)
@@ -112,7 +112,7 @@ final class OutputCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinatorForDeleteTest { _ in
             throw CocoaError(.fileWriteNoPermission)
         }
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
         _ = try await coordinator.finalize(id: id)
 
         do {
@@ -140,7 +140,7 @@ final class OutputCoordinatorTests: XCTestCase {
             clipboardCopy: { _, _ in clipboardWrites += 1 },
         )
 
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
         XCTAssertEqual(clipboardWrites, 0)
         try await coordinator.discard(id: id)
     }
@@ -157,7 +157,7 @@ final class OutputCoordinatorTests: XCTestCase {
             settings: settings,
             clipboardCopy: { _, _ in },
         )
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
 
         do {
             _ = try await coordinator.finalize(id: id)
@@ -183,7 +183,7 @@ final class OutputCoordinatorTests: XCTestCase {
     func testMissingCustomDirectoryIsNotSilentlyRecreated() async throws {
         let settings = makeSettings()
         let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in })
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
         try FileManager.default.removeItem(at: tempDirectory)
 
         do {
@@ -214,7 +214,7 @@ final class OutputCoordinatorTests: XCTestCase {
             throw CocoaError(.fileWriteUnknown)
         })
         let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in }, store: store)
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
 
         do {
             _ = try await coordinator.finalize(id: id)
@@ -239,7 +239,7 @@ final class OutputCoordinatorTests: XCTestCase {
             clipboardCopy: { _, _ in },
         )
         let pngData = makeTestPNGData()
-        let id = await coordinator.begin(pngData: pngData, scheduleSave: false)
+        let id = await coordinator.begin(pngData: pngData, scheduleSave: false).id
         let first = try await coordinator.finalize(id: id)
         try FileManager.default.removeItem(at: first.url)
 
@@ -254,7 +254,7 @@ final class OutputCoordinatorTests: XCTestCase {
     func testSaveAndFinishIsTerminalAndLaterDiscardCannotDeleteFile() async throws {
         let settings = makeSettings()
         let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in })
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
 
         let saved = try await coordinator.saveAndFinish(id: id)
         try await coordinator.discard(id: id)
@@ -273,7 +273,7 @@ final class OutputCoordinatorTests: XCTestCase {
             },
         )
         let coordinator = OutputCoordinator(settings: settings, clipboardCopy: { _, _ in }, store: store)
-        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeTestPNGData(), scheduleSave: false).id
 
         async let first = coordinator.finalize(id: id)
         async let second = coordinator.finalize(id: id)
@@ -298,7 +298,7 @@ final class OutputCoordinatorTests: XCTestCase {
             onSave: { _, _ in saveFinished.fulfill() },
         )
 
-        let id = await coordinator.begin(pngData: makeTestPNGData())
+        let id = await coordinator.begin(pngData: makeTestPNGData()).id
         await fulfillment(of: [sleepStarted], timeout: 1)
         let pendingWhileScheduled = await coordinator.pendingOutputCountForTesting()
         XCTAssertEqual(pendingWhileScheduled, 1)

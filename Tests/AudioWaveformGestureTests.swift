@@ -7,6 +7,28 @@ final class AudioWaveformGestureTests: XCTestCase {
     private let waveform = AudioWaveform(frame: NSRect(x: 0, y: 0, width: 332, height: 50))
     private var actions: [AudioPanelAction] = []
 
+    func testGapMarkersAndAccessibleTimesFollowTheWarningAndTrim() throws {
+        waveform.state = AudioPanelState(
+            phase: .review, sampleRate: 48000, totalFrames: 144_000, selection: 48000 ..< 96000,
+            gapWindows: [47520 ..< 48480, 59520 ..< 60480, 83520 ..< 84480, 95520 ..< 96480],
+        )
+        XCTAssertEqual(Array(waveform.state.selectedGapFrames), [60000, 84000])
+        XCTAssertTrue(try XCTUnwrap(waveform.accessibilityHelp()).contains("0.250, 0.750 seconds"))
+
+        waveform.state.phase = .playing
+        waveform.state.selection = 59520 ..< 84479
+        XCTAssertEqual(Array(waveform.state.selectedGapFrames), [60000])
+        XCTAssertTrue(try XCTUnwrap(waveform.accessibilityHelp()).contains("0.010 seconds"))
+        XCTAssertNotNil(waveform.state.displayedMessage)
+        waveform.state.playbackFailed = true
+        XCTAssertTrue(waveform.state.selectedGapFrames.isEmpty)
+        waveform.state.playbackFailed = false
+        waveform.state.selection = 59521 ..< 84479
+        XCTAssertTrue(waveform.state.selectedGapFrames.isEmpty)
+        XCTAssertNil(waveform.state.displayedMessage)
+        XCTAssertFalse(try XCTUnwrap(waveform.accessibilityHelp()).contains("gap"))
+    }
+
     func testDimmedAudioDoesNotStartAScrub() throws {
         let panel = makePanel()
         defer { panel.close() }

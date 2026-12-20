@@ -36,10 +36,16 @@ struct AudioPanelState {
         if let message {
             return message
         }
-        guard isReviewing, gapWindows.contains(where: {
-            selection.lowerBound <= $0.lowerBound && $0.upperBound <= selection.upperBound
-        }) else { return nil }
+        guard !selectedGapFrames.isEmpty else { return nil }
         return "Some audio may be missing in this selection."
+    }
+
+    /// The midpoint is the join between the two audible windows.
+    var selectedGapFrames: some Collection<Int64> {
+        let windows = isReviewing && !playbackFailed && message == nil ? gapWindows : []
+        return windows.lazy.filter { [selection] in
+            selection.lowerBound <= $0.lowerBound && $0.upperBound <= selection.upperBound
+        }.map { $0.lowerBound + ($0.upperBound - $0.lowerBound) / 2 }
     }
 
     var isBusy: Bool {

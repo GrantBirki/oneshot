@@ -6,6 +6,32 @@ struct SavedOutput: Equatable, Sendable {
     let wasAlreadySaved: Bool
 }
 
+struct ScreenshotOutput {
+    enum CopyStatus: Equatable {
+        case disabled, copied, failed(ClipboardError)
+    }
+
+    let id = UUID()
+    let timeout: TimeInterval?
+    let timeoutBehavior: PreviewAutoDismissBehavior?
+    let replacement: PreviewReplacementBehavior
+    var copyStatus: CopyStatus = .disabled
+
+    var copyFailure: ClipboardError? {
+        if case let .failed(error) = copyStatus {
+            return error
+        }
+        return nil
+    }
+
+    @MainActor
+    init(settings: SettingsStore) {
+        timeout = settings.previewEnabled ? settings.previewTimeout : nil
+        timeoutBehavior = timeout == nil ? nil : settings.previewAutoDismissBehavior
+        replacement = settings.previewEnabled ? settings.previewReplacementBehavior : .saveImmediately
+    }
+}
+
 enum OutputDestination: Equatable, Sendable {
     case configured
     case file(URL)
@@ -191,15 +217,18 @@ final class OutputCoordinator {
         self.store = store
     }
 
-    func begin(pngData: Data, scheduleSave: Bool = true, clipboardChangeCount: Int? = nil) async -> UUID {
+    func begin(pngData: Data, scheduleSave: Bool = true, clipboardChangeCount: Int? = nil) async -> ScreenshotOutput {
         let snapshot = OutputSettingsSnapshot(settings: settings)
-        let id = UUID()
+        var output = ScreenshotOutput(settings: settings)
+        let id = output.id
         await store.insert(id: id, pngData: pngData, snapshot: snapshot)
 
         if snapshot.autoCopyToClipboard {
             do {
                 try await clipboardCopy(pngData, clipboardChangeCount)
+                output.copyStatus = .copied
             } catch {
+                output.copyStatus = .failed(error as? ClipboardError ?? .writeFailed)
                 AppLog.output.error("Failed to copy screenshot to the clipboard: \(String(describing: error), privacy: .private)")
                 AccessibilityAnnouncer.announce("Screenshot could not be copied to the clipboard")
             }
@@ -208,7 +237,7 @@ final class OutputCoordinator {
         if scheduleSave {
             scheduleSaveTask(id: id, delay: snapshot.saveDelaySeconds)
         }
-        return id
+        return output
     }
 
     func finalize(id: UUID) async throws(OutputError) -> SavedOutput {

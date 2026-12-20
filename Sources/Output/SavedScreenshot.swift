@@ -1,13 +1,42 @@
 import Darwin
 import Foundation
 
+/// Keep the inode alive and remember its content metadata before another writer can change it.
+struct PinnedFile: Sendable {
+    private let handle: FileHandle
+    private let original: stat
+
+    init(_ handle: FileHandle) throws {
+        self.handle = handle
+        var info = stat()
+        guard fstat(handle.fileDescriptor, &info) == 0 else { throw POSIXError.current }
+        original = info
+    }
+
+    func matches(directory: Int32, name: String) throws -> Bool {
+        defer { withExtendedLifetime(handle) {} }
+        var current = stat()
+        guard fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
+            if errno == ENOENT {
+                return false
+            }
+            throw POSIXError.current
+        }
+        // Renames can change ctime, including when moving a screenshot into staging for deletion.
+        return original.st_dev == current.st_dev && original.st_ino == current.st_ino
+            && original.st_size == current.st_size
+            && original.st_mtimespec.tv_sec == current.st_mtimespec.tv_sec
+            && original.st_mtimespec.tv_nsec == current.st_mtimespec.tv_nsec
+    }
+}
+
 /// Hold both handles while the preview is open so a reused path or inode cannot stand in for the screenshot.
 struct SavedScreenshot: Sendable {
     let url: URL
     private let directory: FileHandle
-    private let file: FileHandle
+    private let file: PinnedFile
 
-    init(url: URL, directory: FileHandle, file: FileHandle) throws {
+    init(url: URL, directory: FileHandle, file: PinnedFile) throws {
         self.url = url
         self.directory = directory
         self.file = file
@@ -21,13 +50,13 @@ struct SavedScreenshot: Sendable {
     }
 
     func isCurrent() throws -> Bool {
-        try matches(directory: AT_FDCWD, name: url.path)
+        try file.matches(directory: AT_FDCWD, name: url.path)
     }
 
     func discard() throws {
         let parent = directory.fileDescriptor
         let name = url.lastPathComponent
-        guard try matches(directory: parent, name: name) else { return }
+        guard try file.matches(directory: parent, name: name) else { return }
 
         try withPrivateStagingDirectory(in: directory) { staging in
             // Rename over a regular placeholder so a racing directory cannot be moved, even if empty.
@@ -41,7 +70,7 @@ struct SavedScreenshot: Sendable {
 
             // The public name could have changed between the check and the rename. Only unlink in private.
             do {
-                guard try matches(directory: staging, name: "image") else { throw CocoaError(.fileWriteUnknown) }
+                guard try file.matches(directory: staging, name: "image") else { throw CocoaError(.fileWriteUnknown) }
                 guard unlinkat(staging, "image", 0) == 0 else { throw POSIXError.current }
             } catch {
                 guard renameatx_np(staging, "image", parent, name, UInt32(RENAME_EXCL)) == 0 else {
@@ -50,19 +79,6 @@ struct SavedScreenshot: Sendable {
                 throw error
             }
         }
-    }
-
-    private func matches(directory: Int32, name: String) throws -> Bool {
-        var original = stat()
-        var current = stat()
-        guard fstat(file.fileDescriptor, &original) == 0 else { throw POSIXError.current }
-        guard fstatat(directory, name, &current, AT_SYMLINK_NOFOLLOW) == 0 else {
-            if errno == ENOENT {
-                return false
-            }
-            throw POSIXError.current
-        }
-        return original.st_dev == current.st_dev && original.st_ino == current.st_ino
     }
 }
 

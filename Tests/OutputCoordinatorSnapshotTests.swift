@@ -23,7 +23,7 @@ final class OutputCoordinatorSnapshotTests: XCTestCase {
             clipboardCopy: { _, _ in },
         )
 
-        let id = await coordinator.begin(pngData: makeSnapshotTestPNGData(), scheduleSave: false)
+        let id = await coordinator.begin(pngData: makeSnapshotTestPNGData(), scheduleSave: false).id
         let changed = tempDirectory.appendingPathComponent("changed")
         try FileManager.default.createDirectory(at: changed, withIntermediateDirectories: false)
         XCTAssertTrue(settings.selectCustomFolder(changed.path))

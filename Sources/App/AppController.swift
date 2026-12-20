@@ -73,19 +73,19 @@ final class AppController {
 
     func prepareForTermination() async -> Bool {
         await audioController.pauseForTermination()
-        let ready = await captureManager.prepareForTermination()
-        if !ready {
+        guard await captureManager.prepareForTermination() else {
             audioController.cancelTermination()
+            return false
         }
-        return ready
+        guard audioController.finishTermination() else {
+            captureManager.cancelTermination()
+            return false
+        }
+        return true
     }
 
     func confirmAudioTermination() -> Bool {
         audioController.confirmTermination()
-    }
-
-    var hasPendingTerminationWork: Bool {
-        captureManager.hasPendingTerminationWork
     }
 
     func stop() {

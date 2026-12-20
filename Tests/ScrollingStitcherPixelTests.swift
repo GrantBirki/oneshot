@@ -53,6 +53,65 @@ final class ScrollingStitcherPixelTests: XCTestCase {
         XCTAssertEqual(status, .ignored(.discontinuousMovement))
     }
 
+    func testMovingIconDoesNotExtendThePageButSmallScrollDoes() async throws {
+        let stitcher = ScrollingStitcher()
+        await stitcher.add(patternedPage(icon: 200))
+        for position in [196, 192, 196, 204, 196] {
+            let animated = await stitcher.add(patternedPage(icon: position))
+            XCTAssertEqual(animated, .ignored(.noMovement))
+        }
+        let scroll = await stitcher.add(patternedPage(start: 4, icon: 200))
+        XCTAssertEqual(scroll, .accepted)
+        let result = await stitcher.finish()
+        try assertSamePixels(result, patternedPage(height: 404, icon: 200))
+    }
+
+    func testIsolatedMotionOnABlankPageRemainsAmbiguous() async {
+        let stitcher = ScrollingStitcher()
+        await stitcher.add(patternedPage(icon: 200, blank: true))
+        let ambiguous = await stitcher.add(patternedPage(icon: 196, blank: true))
+        XCTAssertEqual(ambiguous, .ignored(.discontinuousMovement))
+    }
+
+    func testLocalizedHoverAllowsIdleAndScrollingWithoutChangingPixelsAtTheSeam() async throws {
+        let stitcher = ScrollingStitcher()
+        await stitcher.add(patternedPage())
+        let idle = await stitcher.add(patternedPage(hoverWidth: 80))
+        // The hover covers 20 of the 360 overlapping rows but only 80 of 600 columns.
+        let wideChange = await stitcher.add(patternedPage(start: 40, hoverWidth: 400))
+        let scroll = await stitcher.add(patternedPage(start: 40, hoverWidth: 80))
+        XCTAssertEqual(idle, .ignored(.noMovement))
+        XCTAssertEqual(wideChange, .ignored(.discontinuousMovement))
+        XCTAssertEqual(scroll, .accepted)
+        let result = await stitcher.finish()
+        try assertSamePixels(result, patternedPage(height: 440))
+    }
+
+    func testPatternedSidebarDoesNotBlockScrollingOrMaskJumps() async throws {
+        for sidebar in [0 ..< 100, 500 ..< 600] {
+            let stitcher = ScrollingStitcher()
+            await stitcher.add(patternedPage(sidebar: sidebar))
+            let jump = await stitcher.add(patternedPage(start: 500, sidebar: sidebar))
+            XCTAssertEqual(jump, .ignored(.discontinuousMovement))
+            for start in [40, 41, 125] {
+                let scroll = await stitcher.add(patternedPage(start: start, sidebar: sidebar))
+                XCTAssertEqual(scroll, .accepted)
+            }
+            let result = await stitcher.finish()
+            let image = try XCTUnwrap(result)
+            let expected = patternedPage(height: 525)
+            let bytes = try XCTUnwrap(image.dataProvider?.data) as Data
+            let reference = try XCTUnwrap(expected.dataProvider?.data) as Data
+            XCTAssertEqual(image.width, expected.width)
+            XCTAssertEqual(image.height, expected.height)
+            for row in 0 ..< min(image.height, expected.height) {
+                let start = row * image.bytesPerRow + (sidebar.lowerBound == 0 ? 400 : 0)
+                let range = start ..< start + 500 * 4
+                XCTAssertTrue(bytes[range] == reference[range])
+            }
+        }
+    }
+
     func testOverlayScrollbarAndBlinkingCaretDoNotBreakAlignment() async {
         let stitcher = ScrollingStitcher()
         await stitcher.add(textPage())
@@ -103,6 +162,41 @@ private func textPage(
     }
     if caret {
         context.fill(CGRect(x: 350, y: 105, width: 2, height: 20))
+    }
+    return context.makeImage()!
+}
+
+/// Every page row and each row of the optional stationary sidebar has a unique color.
+private func patternedPage(
+    height: Int = 400,
+    start: Int = 0,
+    sidebar: Range<Int> = 0 ..< 0,
+    hoverWidth: Int = 0,
+    icon: Int? = nil,
+    blank: Bool = false,
+) -> CGImage {
+    let width = 600
+    let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpace(name: CGColorSpace.displayP3)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue,
+    )!
+    let pixels = context.data!.assumingMemoryBound(to: UInt32.self)
+    for position in 0 ..< height {
+        let row = position + start
+        for column in 0 ..< width {
+            var color = 0xFF00_0000 | UInt32(sidebar.contains(column) ? position : row)
+            if (60 ..< 80).contains(position), (150 ..< 150 + hoverWidth).contains(column) {
+                color = 0xFFFF_FFFF
+            }
+            if let icon, blank || (180 ..< 240).contains(row) {
+                color = 0xFFEE_EEEE
+                if (icon ..< icon + 20).contains(row), (40 ..< 60).contains(column) {
+                    color = 0xFF00_0000 | UInt32(row - icon)
+                }
+            }
+            pixels[position * width + column] = color
+        }
     }
     return context.makeImage()!
 }
